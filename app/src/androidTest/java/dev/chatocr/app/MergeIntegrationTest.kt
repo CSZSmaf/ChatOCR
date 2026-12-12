@@ -28,6 +28,40 @@ class MergeIntegrationTest {
         lines = listOf(ArticleLine(1, "已校对的文字", Box(0.0, 0.0, 80.0, 40.0), .98, "source.png", 100,
             needsReview = false, edited = true, readings = mutableListOf(Reading("原始识别文字", 1.0, 2)))))
 
+    @Test fun ordinaryExportsLeaveNoCopiesAndDeleteCleansOnlyTheSelectedArticle() {
+        val store = ArticleStore(context)
+        val article = draft()
+        val keep = draft()
+        val dir = File(context.cacheDir, "exports/${article.id}")
+        val body = store.folder(article.id)
+        try {
+            store.save(article); store.save(keep)
+            val output = ByteArrayOutputStream()
+            store.exportTo(article, "txt", output)
+            assertTrue(output.toString("UTF-8").contains("已校对的文字"))
+            assertFalse(output.toString("UTF-8").contains("原始识别文字"))
+            assertFalse(dir.exists())
+            val older = store.export(article, "zip")
+            val newer = store.export(article, "zip")
+            assertNotEquals(older, newer)
+            java.util.zip.ZipFile(newer).use { zip ->
+                val json = zip.getInputStream(zip.getEntry("evidence.json")).bufferedReader().use { it.readText() }
+                assertFalse(json.contains("old-app"))
+            }
+            assertTrue(older.setLastModified(System.currentTimeMillis() - 86_500_000))
+            store.cleanExpiredShares()
+            assertFalse(older.exists())
+            assertTrue(newer.isFile)
+            store.delete(article.id)
+            assertFalse(dir.exists())
+            assertFalse(body.exists())
+            assertEquals(keep.title, store.load(keep.id).title)
+        } finally {
+            store.delete(keep.id)
+            if (body.exists()) store.delete(article.id)
+        }
+    }
+
     @Test fun oldBundleImportsAsNewArticleWithOriginalEvidenceAndEdits() {
         val store = ArticleStore(context)
         val original = draft()
@@ -104,6 +138,8 @@ class MergeIntegrationTest {
         assertEquals("dev.chatocr.app.MainActivity", launchers.single().activityInfo.name)
         val info = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
         assertFalse(info.requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
+        assertFalse(info.requestedPermissions.orEmpty().contains("android.permission.ACCESS_NETWORK_STATE"))
+        assertTrue(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP == 0)
         assertTrue(info.requestedPermissions.orEmpty().contains("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"))
         assertTrue(info.requestedPermissions.orEmpty().contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"))
     }

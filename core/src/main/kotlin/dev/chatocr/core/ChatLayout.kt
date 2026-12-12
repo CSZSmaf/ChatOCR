@@ -6,6 +6,19 @@ import kotlin.math.abs
 object ChatLayout {
     data class Regions(val text: List<Box>, val media: List<Box>, val sides: Map<Box, Side>)
 
+    // A flat area inside an illustration can stop above its actual bottom edge.
+    // Recover only the closely enclosing component, never an adjacent message.
+    fun mediaBounds(box: Box, foreground: List<Box>): Box {
+        val outer = foreground.singleOrNull {
+            it.contains(box.centerX, box.centerY) && it.width >= box.width * .96f &&
+                it.width <= box.width * 1.18f && it.height >= box.height && it.height <= box.height * 1.34f &&
+                abs(it.left - box.left) <= 24 && abs(it.right - box.right) <= 24 &&
+                abs(it.top - box.top) <= 45 && abs(it.bottom - box.bottom) <= 45
+        } ?: return box
+        return Box(minOf(box.left, outer.left), minOf(box.top, outer.top),
+            maxOf(box.right, outer.right), maxOf(box.bottom, outer.bottom))
+    }
+
     fun classify(pixels: IntArray, width: Int, height: Int, regions: List<Box>, lines: List<OcrLine>): Regions {
         require(pixels.size == width * height)
         val fontHeights = lines.filter { it.text.trim().length >= 2 && it.box.height in 24f..80f }
@@ -47,8 +60,15 @@ object ChatLayout {
             val inside = lines.filter { box.contains(it.box.centerX, it.box.centerY) }
             val chatGlyphs = inside.any { it.box.height >= maxOf(22f, fontHeight * .67f) }
             val screenshot = box.height > box.width * 1.25f && inside.size >= 3 && inside.count { it.box.height < fontHeight * .6f } >= 2
-            val unreadBubble = inside.isEmpty() && flat && box.height < maxOf(150f, fontHeight * 3)
-            if (!screenshot && (flat && chatGlyphs || unreadBubble)) text += box
+            // Digits and Latin glyphs are shorter than nearby Chinese characters.
+            // Retry the bubble crop only for a compact, uniform single-line region.
+            val compact = box.height < maxOf(150f, fontHeight * 3)
+            val shortLine = inside.singleOrNull()?.let { line ->
+                line.box.height >= maxOf(13f, box.height * .13f) &&
+                    abs(line.box.centerY - box.centerY) < box.height * .24f &&
+                    line.box.width >= box.width * .26f && line.text.any(Char::isLetterOrDigit)
+            } == true
+            if (flat && !screenshot && (chatGlyphs || compact && (inside.isEmpty() || shortLine))) text += box
             else {
                 if (side == Side.UNKNOWN && box.left < 400 && box.right < 550) sides[box] = Side.LEFT
                 if (sides[box] != Side.UNKNOWN || box.top >= 36 && box.bottom <= height * 1000f / width - 36) media += box

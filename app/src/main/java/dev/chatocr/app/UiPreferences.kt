@@ -17,6 +17,9 @@ class UiPreferences(context: Context) {
     var library: String
         get() = values.getString("library", "chats")?.takeIf { it in setOf("chats", "articles") } ?: "chats"
         set(value) { values.edit().putString("library", value).apply() }
+    var listView: Boolean
+        get() = values.getBoolean("listView", false)
+        set(value) { values.edit().putBoolean("listView", value).apply() }
     var lastArticle: String?
         get() = values.getString("lastArticle", null)
         set(value) { values.edit().putString("lastArticle", value).apply() }
@@ -27,5 +30,6 @@ class UiPreferences(context: Context) {
     fun forget(id: String) {
         values.edit().remove("$id-index").remove("$id-offset").apply()
         if (lastSession == id) lastSession = null
+        if (lastArticle == id) lastArticle = null
     }
 }

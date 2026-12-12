@@ -3,8 +3,10 @@ package dev.scrolltext.app.processing
 import android.content.Context
 import android.net.Uri
 import android.graphics.BitmapFactory
+import dev.chatocr.app.ChatTextRecognizer
 import dev.scrolltext.app.data.*
 import dev.scrolltext.app.ocr.PageOcr
+import dev.scrolltext.app.ocr.proseCrop
 import dev.scrolltext.app.ocr.FormulaEngine
 import dev.scrolltext.core.*
 import kotlinx.coroutines.currentCoroutineContext
@@ -20,8 +22,8 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
         val metrics = RunMetrics(if (resume != null) article.metrics else emptyMap())
         if (resume != null) { metrics.add("resumedRuns"); metrics.values["resumedAtVideoMs"] = resume.timeMs }
         val config = article.config
-        val assembler = ArticleAssembler(if (resume != null) article.lines else emptyList(), if (resume != null) article.duplicates else 0)
-        if (resume?.stage != "formulas") VideoFrames(context, Uri.parse(config.uri), sequential = true).use { video ->
+        if (resume == null || resume.stage == "video") VideoFrames(context, Uri.parse(config.uri), sequential = true).use { video ->
+            val assembler = ArticleAssembler(if (resume != null) article.lines else emptyList(), if (resume != null) article.duplicates else 0)
             require(config.startMs >= 0 && config.endMs > config.startMs && config.endMs <= video.durationMs + 1)
             PageOcr(context, config.formulas, metrics, deferFormulas = true).use { ocr ->
                 var previous: GrayFrame? = null
@@ -45,9 +47,9 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                     time = min(end, previousTime + step)
                 }
                 fun report(message: String) = update(ProcessingState(true, article.id,
-                    ((time - config.startMs).toDouble() / max(1, end - config.startMs)).toFloat().coerceIn(0f, .995f) * (if (config.formulas) .85f else 1f), message, article.frames, assembler.lines.size, metrics.elapsedMs))
+                    ((time - config.startMs).toDouble() / max(1, end - config.startMs)).toFloat().coerceIn(0f, .995f) * .85f, message, article.frames, assembler.lines.size, metrics.elapsedMs))
                 report("正在准备识别…")
-                while (true) {
+                while (resume == null || previousTime < end) {
                     currentCoroutineContext().ensureActive()
                     val original = metrics.measureSuspending("decode") { video.sample(time) }
                     metrics.values["compatibilityDecoder"] = if (video.usedCompatibilityDecoder) 1 else 0
@@ -59,10 +61,13 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                         val prior = previous
                         var reliable = prior == null
                         var motionScore = 0.0
+                        var turning = false
                         if (prior != null && prior.width == gray.width && prior.height == gray.height) {
                             val motion = metrics.measure("motion") { MotionEstimator.estimate(prior, gray) }
                             reliable = motion.reliable; motionScore = motion.score
-                            if (!reliable && time - previousTime > 85) {
+                            val movement = motion.dy * image.height / gray.height
+                            val largeJump = !config.formulas && abs(offset + movement - lastOcrOffset) > image.height * .72
+                            if ((!reliable || largeJump) && time - previousTime > 85) {
                                 metrics.add("retriedIntervals")
                                 // Retry the interval midpoint before declaring an unrecoverable gap.
                                 step = max(60L, (time - previousTime) / 2)
@@ -70,7 +75,7 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                                 continue
                             }
                             if (reliable) {
-                                val movement = motion.dy * image.height / gray.height
+                                turning = movement * (offset - lastOcrOffset) < 0
                                 offset += movement
                                 step = when {
                                     abs(movement) > image.height * .4 -> max(60, step / 2)
@@ -80,8 +85,15 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                             }
                         }
                         val quality = (gray.sharpness / 800.0).coerceIn(.15, 1.0)
-                        val shouldOcr = prior == null || !reliable || time == end || abs(offset - lastOcrOffset) > image.height * .22 ||
-                            (time - lastOcrTime > 1300 && motionScore < .994) || (quality > lastQuality * 1.25 && time - lastOcrTime > 400)
+                        // Text is checked again per line. Keep overlapping page anchors, and
+                        // capture short movements when scrolling stops or reverses.
+                        val distance = abs(offset - lastOcrOffset) / image.height
+                        val elapsed = time - lastOcrTime
+                        val moved = if (config.formulas) distance > .22 || (elapsed > 1300 && motionScore < .994)
+                            else distance > .38 || (distance > .05 && (turning || motionScore >= .994)) ||
+                                (elapsed > 2500 && (distance > .18 || motionScore < .82))
+                        val shouldOcr = prior == null || !reliable || time == end || moved ||
+                            (quality > lastQuality * 1.25 && elapsed > 400)
                         if (shouldOcr) {
                             report("识别正文 · ${ArticleExport.timeLabel(time)}")
                             val observations = metrics.measureSuspending("pageOcr") { ocr.recognize(image, time, quality) { report(it) } }
@@ -105,7 +117,8 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                             val used = metrics.measure("assembly") { assembler.add(sourced, offset) }
                             // Only persist thumbnails actually selected by consensus.
                             metrics.measure("saveSources") { sourced.filter { it.source in used }.forEach {
-                                store.saveSource(article.id, it.source, image, it.box)
+                                val box = if (config.formulas) it.box else image.proseCrop(it.box)
+                                store.saveSource(article.id, it.source, image, box)
                                 it.formulaParts.forEach { p -> store.saveSource(article.id, p.source, image, p.box) }
                             } }
                             article.frames++; article.lines = assembler.sorted(); article.duplicates = assembler.duplicateObservations
@@ -128,8 +141,9 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
                 }
             }
         }
-        article.checkpoint = (article.checkpoint ?: resume)?.copy(stage = "formulas")
+        article.checkpoint = article.checkpoint?.copy(stage = if (config.formulas) "formulas" else "text")
         article.metrics = metrics.snapshot(); store.save(article)
+        if (!config.formulas) reviewText(article, metrics, update)
         // Spatial reconstruction first, then decode only the best crop for each distinct equation.
         // Detector and LaTeX models are never resident together. No approximate visual cache is used.
         val formulaCount = article.lines.sumOf { line -> line.formulaParts.count { line.text.contains(it.marker) } }
@@ -164,5 +178,47 @@ class VideoProcessor(private val context: Context, private val store: ArticleSto
         article.status = "complete"; article.checkpoint = null; store.save(article)
         store.pruneSources(article)
         update(ProcessingState(false, article.id, 1f, "文章已生成", article.frames, article.lines.size, metrics.elapsedMs))
+    }
+
+    private suspend fun reviewText(article: Article, metrics: RunMetrics, update: (ProcessingState) -> Unit) {
+        val start = article.checkpoint?.checkedLines ?: 0
+        val size = article.lines.size
+        var recognizer: ChatTextRecognizer? = null
+        var available = true
+        try {
+            for (i in start until size) {
+                currentCoroutineContext().ensureActive()
+                val line = article.lines[i]
+                if (i == start || i % 4 == 0) {
+                    update(ProcessingState(true, article.id, .85f + .14f * i / size,
+                        "核对正文 ${i + 1} / $size", article.frames, size, metrics.elapsedMs))
+                }
+                val result = if (available && ProseReview.shouldRead(line)) metrics.measure("lineRecognition") {
+                    try {
+                        val engine = recognizer ?: ChatTextRecognizer(context).also { recognizer = it }
+                        val bitmap = BitmapFactory.decodeFile(store.source(article.id, line.source).absolutePath)
+                        try {
+                            metrics.add("lineChecks")
+                            bitmap?.let { engine.line(it) }
+                        } finally { bitmap?.recycle() }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) {
+                        // Preserve the assembled page text if the optional model cannot run.
+                        metrics.add("lineCheckFailures")
+                        available = false
+                        null
+                    }
+                } else null
+                ProseReview.apply(line, result?.text, result?.confidence?.toDouble() ?: 0.0)
+                article.checkpoint = article.checkpoint?.copy(checkedLines = i + 1)
+                if ((i + 1) % 48 == 0 && i + 1 < size) {
+                    article.metrics = metrics.snapshot()
+                    metrics.measure("checkpoint") { store.save(article) }
+                }
+            }
+        } finally {
+            article.metrics = metrics.snapshot()
+            recognizer?.close()
+        }
     }
 }

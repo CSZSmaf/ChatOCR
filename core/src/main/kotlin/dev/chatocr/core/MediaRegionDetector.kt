@@ -34,17 +34,17 @@ object MediaRegionDetector {
             val clipped = top <= 1 || bottom >= height - 2
             if (left < width * .09 || right > width * .925 || w < width * (if (includeSolid) .065 else .14) || h < (if (clipped) 2.0 else width * (if (includeSolid) .035 else .12)) ||
                 w > width * .82 || h > height * .75 || tail < w * h * .38) continue
-            val colors = HashMap<Int, Int>()
-            var saturated = 0
-            for (y in top..bottom) for (x in left..right) {
-                val c = pixels[y * width + x]; val k = key(c); colors[k] = (colors[k] ?: 0) + 1
-                val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
-                if (maxOf(r, g, b) - minOf(r, g, b) > 40) saturated++
+            if (!includeSolid) {
+                val colors = HashMap<Int, Int>()
+                var saturated = 0
+                for (y in top..bottom) for (x in left..right) {
+                    val c = pixels[y * width + x]; val k = key(c); colors[k] = (colors[k] ?: 0) + 1
+                    val r = (c shr 16) and 255; val g = (c shr 8) and 255; val b = c and 255
+                    if (maxOf(r, g, b) - minOf(r, g, b) > 40) saturated++
+                }
+                if (clipped && h < width * .12 && saturated < w * h * .4) continue
+                if (colors.size < 5 || (colors.values.maxOrNull() ?: 0) > w * h * .62) continue
             }
-            // A cut row of anti-aliased Chinese glyphs is not a picture fragment.
-            if (!includeSolid && clipped && h < width * .12 && saturated < w * h * .4) continue
-            // Uniform text bubbles and single text strokes are not photo regions.
-            if (!includeSolid && (colors.size < 5 || (colors.values.maxOrNull() ?: 0) > w * h * .62)) continue
             val scale = 1000f / width
             result += Box((left - 1).coerceAtLeast(0) * scale, (top - 1).coerceAtLeast(0) * scale,
                 (right + 2).coerceAtMost(width) * scale, (bottom + 2).coerceAtMost(height) * scale)

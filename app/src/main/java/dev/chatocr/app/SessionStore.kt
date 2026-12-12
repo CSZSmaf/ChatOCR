@@ -25,7 +25,9 @@ class SessionStore(private val context: Context) {
     fun save(session: Session) {
         // Checkpoints do not need sorting, copied messages or pretty printing on every frame.
         // Human-readable export still computes chronological time context in ChatExport.
-        writeAtomic(File(directory(session.id), "session.json"), checkpointJson.toJson(session))
+        val video = session.video
+        val saved = if (video?.complete == true) session.copy(video = video.copy(uri = "", name = "")) else session
+        writeAtomic(File(directory(session.id), "session.json"), checkpointJson.toJson(saved))
         val summary = SessionSummary(session.id, session.config.title, session.config.platform, session.updatedAt, session.count(), session.pending(), session.frames.size, session.video != null, session.video?.complete == false)
         writeAtomic(File(directory(session.id), "summary.json"), ChatExport.gson.toJson(summary))
     }
@@ -124,6 +126,7 @@ class SessionStore(private val context: Context) {
         val target = directory(id)
         check(target.canonicalFile.parentFile == root.canonicalFile)
         check(target.deleteRecursively()) { "删除失败" }
+        SourceAccess.release(context, id)
     }
     private fun writeAtomic(file: File, text: String) {
         val atomic = AtomicFile(file); val output = atomic.startWrite()

@@ -9,6 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
+import dev.chatocr.app.SourceAccess
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -18,6 +20,7 @@ data class JobConfig(val uri: String, val title: String, val crop: Crop, val sta
 data class ProcessingCheckpoint(
     val stage: String = "video", val timeMs: Long, val offset: Double, val stepMs: Long,
     val lastOcrTimeMs: Long, val lastOcrOffset: Double, val lastQuality: Double,
+    val checkedLines: Int = 0,
 )
 data class ArticleSummary(val id: String, val title: String, val created: Long, val status: String,
     val lineCount: Int, val reviewCount: Int, val preview: String)
@@ -91,20 +94,53 @@ class ArticleStore(private val context: Context) {
         return "拾语-$name.$format"
     }
 
+    private val shares get() = File(context.cacheDir, "exports")
+
+    fun cleanExpiredShares() {
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        shares.listFiles()?.forEach { dir ->
+            if (dir.isDirectory) dir.walkBottomUp().forEach {
+                if (it.isFile && it.lastModified() < cutoff) it.delete()
+                if (it.isDirectory && it.list()?.isEmpty() == true && it.lastModified() < cutoff) it.delete()
+            }
+        }
+    }
+
+    fun delete(id: String) = synchronized(fileLock) {
+        val article = folder(id)
+        val shared = File(shares, id)
+        require(article.canonicalFile.parentFile == root.canonicalFile && shared.canonicalFile.parentFile == shares.canonicalFile)
+        check(!shared.exists() || shared.deleteRecursively())
+        check(article.deleteRecursively())
+        SourceAccess.release(context, id)
+    }
+
+    /** Each explicitly shared file has a unique URI. Ordinary saves stream to the picker. */
     fun export(article: Article, format: String): File {
-        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val dest = File(File(dir, article.id).apply { mkdirs() }, exportName(article, format))
+        require(article.id.matches(Regex("[a-fA-F0-9-]{36}")))
+        val dir = File(File(shares, article.id), UUID.randomUUID().toString()).apply { check(mkdirs()) }
+        val dest = File(dir, exportName(article, format))
+        try {
+            dest.outputStream().use { exportTo(article, format, it) }
+            return dest
+        } catch (e: Exception) {
+            dest.delete(); dir.delete()
+            throw e
+        }
+    }
+
+    fun exportTo(article: Article, format: String, output: OutputStream) {
         when (format) {
-            "md" -> dest.writeText(ArticleExport.markdown(article.title, article.lines))
-            "txt" -> dest.writeText(article.title + "\n\n" + (if (article.lines.any { it.needsReview && ArticleExport.hasMath(it) }) "【公式待校对，可对照原图修改】\n\n" else "") + ArticleExport.paragraphs(article.lines).joinToString("\n\n"))
-            "zip" -> ZipOutputStream(dest.outputStream()).use { zip ->
+            "md" -> output.write(ArticleExport.markdown(article.title, article.lines).toByteArray())
+            "txt" -> output.write((article.title + "\n\n" + (if (article.lines.any { it.needsReview && ArticleExport.hasMath(it) }) "【公式待校对，可对照原图修改】\n\n" else "") + ArticleExport.paragraphs(article.lines).joinToString("\n\n")).toByteArray())
+            "zip" -> ZipOutputStream(output.buffered()).use { zip ->
                 fun bytes(name: String, data: ByteArray) { zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry() }
                 bytes("article.md", ArticleExport.markdown(article.title, article.lines).toByteArray())
                 bytes("article.html", ArticleExport.html(article.title, article.lines, sourceUrl = { line ->
                     val name = readingSource(line)
                     if (name.isNotEmpty() && source(article.id, name).exists()) "sources/$name" else null
                 }).toByteArray())
-                bytes("evidence.json", toJson(article).also { it.getJSONObject("config").remove("uri") }.toString(2).toByteArray())
+                bytes("evidence.json", toJson(article.copy(message = "")).also { it.getJSONObject("config").put("title", article.title).remove("uri") }.toString(2).toByteArray())
                 article.lines.flatMap { listOf(it.source) + it.formulaParts.map { p -> p.source } }.filter { it.isNotEmpty() }.distinct().forEach { name ->
                     val f = source(article.id, name); if (f.exists()) bytes("sources/$name", f.readBytes())
                 }
@@ -119,7 +155,6 @@ class ArticleStore(private val context: Context) {
             }
             else -> error("Unsupported export format")
         }
-        return dest
     }
 
     fun readingSource(line: ArticleLine): String = if (line.kind == BlockKind.FORMULA && line.formulaParts.size == 1) line.formulaParts[0].source else line.source
@@ -206,7 +241,7 @@ class ArticleStore(private val context: Context) {
         .put("metrics", JSONObject(a.metrics))
         .put("checkpoint", a.checkpoint?.let { c -> JSONObject().put("stage", c.stage).put("timeMs", c.timeMs)
             .put("offset", c.offset).put("stepMs", c.stepMs).put("lastOcrTimeMs", c.lastOcrTimeMs)
-            .put("lastOcrOffset", c.lastOcrOffset).put("lastQuality", c.lastQuality) })
+            .put("lastOcrOffset", c.lastOcrOffset).put("lastQuality", c.lastQuality).put("checkedLines", c.checkedLines) })
         .put("config", JSONObject().put("uri", a.config.uri).put("title", a.config.title).put("startMs", a.config.startMs)
             .put("endMs", a.config.endMs).put("formulas", a.config.formulas).put("crop", JSONArray(listOf(a.config.crop.left, a.config.crop.top, a.config.crop.right, a.config.crop.bottom))))
         .put("lines", JSONArray(a.lines.map { l -> JSONObject().put("id", l.id).put("text", l.text)
@@ -234,7 +269,8 @@ class ArticleStore(private val context: Context) {
         }
         val metrics = j.optJSONObject("metrics")
         val checkpoint = j.optJSONObject("checkpoint")?.let { c -> ProcessingCheckpoint(c.getString("stage"), c.getLong("timeMs"),
-            c.getDouble("offset"), c.getLong("stepMs"), c.getLong("lastOcrTimeMs"), c.getDouble("lastOcrOffset"), c.getDouble("lastQuality")) }
+            c.getDouble("offset"), c.getLong("stepMs"), c.getLong("lastOcrTimeMs"), c.getDouble("lastOcrOffset"), c.getDouble("lastQuality"),
+            c.optInt("checkedLines")) }
         return Article(j.getString("id"), j.getString("title"), j.getLong("created"), j.getString("status"), config, lines,
             j.optInt("frames"), j.optInt("duplicates"), j.optString("message"),
             metrics?.keys()?.asSequence()?.associateWith { metrics.getLong(it) } ?: emptyMap(), checkpoint)

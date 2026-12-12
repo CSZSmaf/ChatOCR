@@ -80,6 +80,9 @@ class ChatTextRecognizer(context: Context) : AutoCloseable {
             (box.right * scale + 2).toInt().coerceIn(1, bitmap.width), (box.bottom * scale + 2).toInt().coerceIn(1, bitmap.height)))
     }
 
+    /** A single line already cropped from its source frame. */
+    fun line(bitmap: Bitmap): OcrLine? = recognize(bitmap, Rect(0, 0, bitmap.width, bitmap.height))
+
     private fun recognize(bitmap: Bitmap, rect: Rect): OcrLine? {
         if (rect.width() < 2 || rect.height() < 2) return null
         val resizedWidth = ceil(rect.width().toDouble() / rect.height() * 48).toInt().coerceIn(4, 1200)

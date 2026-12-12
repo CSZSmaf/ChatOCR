@@ -16,9 +16,9 @@ object ChatVideoRuntime { val state = MutableStateFlow(ChatVideoState()) }
 class ChatVideoProcessor(private val context: Context, private val store: SessionStore) {
     suspend fun run(session: Session, shouldPause: () -> Boolean = { false }, progress: (ChatVideoState) -> Unit = {}) {
         val source = requireNotNull(session.video)
+        if (source.complete) return
         require(source.uri.isNotBlank()) { "原录屏不可用，请重新导入录屏" }
         require(source.startMs >= 0 && source.endMs <= source.durationMs && source.endMs > source.startMs)
-        if (source.complete) return
         val crop = Crop(source.left.toDouble(), source.top.toDouble(), source.right.toDouble(), source.bottom.toDouble())
         require(crop.valid()) { "聊天选区无效" }
         VideoFrames(context, Uri.parse(source.uri), sequential = true).use { frames ->
@@ -53,16 +53,25 @@ class ChatVideoProcessor(private val context: Context, private val store: Sessio
                             }
                             val lastTime = source.lastObservedMs
                             val minStep = if (shiftPixels == null) 60 else 125
-                            if (!unchanged && previous != null && (shiftPixels == null || kotlin.math.abs(shiftPixels) > gray.height * .18f) && lastTime != null && time - lastTime > minStep) {
+                            val anchorTime = source.lastAnchorMs
+                            val moved = kotlin.math.abs(shiftPixels ?: 0)
+                            val smallScroll = !unchanged && anchorTime != null && time - anchorTime < 900 &&
+                                moved >= 1 && moved < gray.height * .14f && time < source.endMs - 1
+                            if (!unchanged && previous != null && (shiftPixels == null || moved > gray.height * .32f) && lastTime != null && time - lastTime > minStep) {
                                 time = lastTime + (time - lastTime) / 2
                                 continue
                             }
                             // Finish an accepted native OCR call before releasing its bitmaps or saving a pause.
                             withContext(NonCancellable) {
-                                if (!unchanged) {
-                                    val result = processor.process(bitmap, shiftPixels?.let { it * 1000f / gray.width }, time)
+                                // Measure the next displacement against the last OCR frame.
+                                // Keep the last frame after a short scroll even when it settles.
+                                val pendingScroll = unchanged && source.pendingMotion
+                                if ((!unchanged && !smallScroll) || pendingScroll) {
+                                    val shift = if (pendingScroll) previous?.let { MotionMatcher.shift(it, gray) } else shiftPixels
+                                    val result = processor.process(bitmap, shift?.let { it * 1000f / gray.width }, time)
                                     if (result.count > 0) { previous = gray; source.lastAnchorMs = time }
                                 }
+                                source.pendingMotion = smallScroll
                                 observed = gray; source.lastObservedMs = time; source.scannedFrames++
                                 source.nextMs = if (time == source.endMs - 1) source.endMs else minOf(time + 400, source.endMs - 1)
                                 session.status = "录屏识别中"; session.error = null; session.updatedAt = System.currentTimeMillis()
@@ -80,5 +89,6 @@ class ChatVideoProcessor(private val context: Context, private val store: Sessio
         source.complete = source.nextMs >= source.endMs
         session.status = if (source.complete) "已保存" else "录屏已暂停"
         store.save(session)
+        if (source.complete) SourceAccess.release(context, session.id)
     }
 }

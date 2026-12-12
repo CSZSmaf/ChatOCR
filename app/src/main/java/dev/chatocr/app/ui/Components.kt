@@ -3,6 +3,7 @@ package dev.chatocr.app.ui
 
 import android.view.View
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -105,8 +106,12 @@ internal fun ActionRow(label: String, onClick: () -> Unit, modifier: Modifier = 
         shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth()) {
         Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (icon != null) Icon(icon, null, Modifier.size(21.dp), tint = Muted)
-            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            if (icon != null) Box(Modifier.size(38.dp).background(
+                if (recommended) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer,
+                RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(21.dp), tint = Accent)
+            }
+            Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (recommended) Text("推荐", style = MaterialTheme.typography.labelMedium)
             Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
         }
@@ -116,5 +121,5 @@ internal fun ActionRow(label: String, onClick: () -> Unit, modifier: Modifier = 
 @Composable
 internal fun archiveFieldColors() = TextFieldDefaults.colors(
     focusedContainerColor = Panel, unfocusedContainerColor = Panel, disabledContainerColor = Panel,
-    focusedIndicatorColor = Green, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
-    focusedLabelColor = Green, unfocusedLabelColor = Ink, cursorColor = Green)
+    focusedIndicatorColor = Accent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
+    focusedLabelColor = Accent, unfocusedLabelColor = Ink, cursorColor = Accent)

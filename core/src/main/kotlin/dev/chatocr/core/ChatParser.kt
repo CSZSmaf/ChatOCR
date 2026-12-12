@@ -12,6 +12,26 @@ object ChatParser {
         bubble.right > 820 && bubble.left > 60 -> Side.RIGHT
         else -> Side.UNKNOWN
     }
+    // Avatar drawings sometimes read as a confident digit. Check the outer
+    // gutter, avatar size and alignment with a separate message on the same side.
+    fun avatarMark(line: OcrLine, bubbles: List<Box>, sides: Map<Box, Side>): Boolean {
+        val b = line.box
+        val text = line.text.trim()
+        if (b.width > 100 || b.height > 105 || text.length > 3 ||
+            text.any { it.isLetter() && it.code > 127 } ||
+            text.any(Char::isLetter) && line.confidence >= .55f) return false
+        val side = when {
+            b.right <= 112 -> Side.LEFT
+            b.left >= 888 -> Side.RIGHT
+            else -> return false
+        }
+        return bubbles.any { row ->
+            val gap = if (side == Side.LEFT) row.left - b.right else b.left - row.right
+            gap in 0f..80f && (sides[row] ?: bubbleSide(row)) == side &&
+                b.centerY in (row.top - 35)..minOf(row.top + 115, row.bottom + 8)
+        }
+    }
+
     fun parse(lines: List<OcrLine>, bubbles: List<Box>, height: Float, group: Boolean,
         sides: Map<Box, Side> = emptyMap()): List<Candidate> {
         val remaining = lines.filter { it.text.isNotBlank() && it.box.height > 0 }.sortedBy { it.box.top }.toMutableList()
@@ -43,11 +63,12 @@ object ChatParser {
             if (side == Side.UNKNOWN) { flags += "发送方待确认"; flags += "未定位气泡，请核对分段和发送方" }
             if (group && side == Side.LEFT) flags += if (name == null) "群成员待确认" else "群成员昵称来自识别，请核对"
             if (inside.isEmpty()) flags += "非文字内容，请查看原图"
-            result += Candidate(text.ifEmpty { "[非文字内容 · 查看原图]" }, side, if (isTime) Kind.TIME else if (inside.isEmpty()) Kind.MEDIA else Kind.TEXT, bubble, flags, name?.text?.trim())
+            result += Candidate(text.ifEmpty { "[非文字内容 · 查看原图]" }, side, if (isTime) Kind.TIME else if (inside.isEmpty()) Kind.MEDIA else Kind.TEXT, bubble, flags, name?.text?.trim(),
+                senderConfidence = if (name != null && name.box.top >= 8) name.confidence else 0f)
         }
-        // Unassigned lines are never silently discarded. Identity is only a layout inference.
         for (line in remaining) {
             val t = line.text.trim()
+            if (avatarMark(line, bubbles, sides)) continue
             val centered = abs(line.box.centerX - 500) < 105
             val exactTime = clock.matches(t) || date.matches(t)
             val isTime = centered && (exactTime || line.box.height <= 45 && t.length < 32 && timeHint.containsMatchIn(t))

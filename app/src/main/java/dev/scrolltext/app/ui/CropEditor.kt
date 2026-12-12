@@ -69,9 +69,9 @@ internal val CropSaver = listSaver<Crop, Double>(save = { listOf(it.left, it.top
                 drawRect(shade, Offset(0f, bottom), Size(size.width, size.height - bottom))
                 drawRect(shade, Offset(0f, top), Size(left, bottom - top))
                 drawRect(shade, Offset(right, top), Size(size.width - right, bottom - top))
-                drawRect(Color(0xFF9ADB89), Offset(left, top), Size(right - left, bottom - top), style = Stroke(2.dp.toPx()))
+                drawRect(Color(0xFFB5CAFF), Offset(left, top), Size(right - left, bottom - top), style = Stroke(2.dp.toPx()))
                 listOf(Offset(left, top), Offset(right, top), Offset(right, bottom), Offset(left, bottom)).forEach {
-                    drawCircle(Color.White, 6.dp.toPx(), it); drawCircle(Color(0xFF23654A), 6.dp.toPx(), it, style = Stroke(2.dp.toPx()))
+                    drawCircle(Color.White, 6.dp.toPx(), it); drawCircle(Color(0xFF384C9D), 6.dp.toPx(), it, style = Stroke(2.dp.toPx()))
                 }
             }
         }

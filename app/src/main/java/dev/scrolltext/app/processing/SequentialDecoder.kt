@@ -27,6 +27,10 @@ class SequentialDecoder(context: Context, uri: Uri) : AutoCloseable {
     private var rotation = 0
     private var colorStandard = MediaFormat.COLOR_STANDARD_BT601_NTSC
     private var fullRange = false
+    private var pixels = IntArray(0)
+    private var luma = ByteArray(0)
+    private var chromaU = ByteArray(0)
+    private var chromaV = ByteArray(0)
     init {
         try {
             extractor.setDataSource(context, uri, null)
@@ -128,7 +132,20 @@ class SequentialDecoder(context: Context, uri: Uri) : AutoCloseable {
         val planes = image.planes
         val yPlane = planes[0]; val uPlane = planes[1]; val vPlane = planes[2]
         val yBuffer = yPlane.buffer; val uBuffer = uPlane.buffer; val vBuffer = vPlane.buffer
-        val pixels = IntArray(width * height)
+        // Read each plane a row at a time. Direct-buffer access per channel per
+        // pixel is costly on Android, and the two chroma rows are shared by two luma rows.
+        val yStride = yPlane.pixelStride; val uStride = uPlane.pixelStride; val vStride = vPlane.pixelStride
+        val yBytes = (width - 1) * yStride + 1
+        val chromaSpan = (crop.right - 1) / 2 - crop.left / 2
+        val uBytes = chromaSpan * uStride + 1; val vBytes = chromaSpan * vStride + 1
+        if (pixels.size < width * height) pixels = IntArray(width * height)
+        if (luma.size < yBytes) luma = ByteArray(yBytes)
+        if (chromaU.size < uBytes) chromaU = ByteArray(uBytes)
+        if (chromaV.size < vBytes) chromaV = ByteArray(vBytes)
+        val rgb = pixels; val yRow = luma; val uRow = chromaU; val vRow = chromaV
+        val chromaStart = crop.left / 2
+        val phase = crop.left and 1
+        val black = if (fullRange) 0 else 16
         val is709 = colorStandard == MediaFormat.COLOR_STANDARD_BT709
         val yScale = if (fullRange) 256 else 298
         val rV = if (is709) (if (fullRange) 403 else 459) else (if (fullRange) 359 else 409)
@@ -136,20 +153,27 @@ class SequentialDecoder(context: Context, uri: Uri) : AutoCloseable {
         val gV = if (is709) (if (fullRange) 120 else 136) else (if (fullRange) 183 else 208)
         val bU = if (is709) (if (fullRange) 475 else 541) else (if (fullRange) 454 else 516)
         for (y in 0 until height) {
-            val sy = y + crop.top; val rowY = sy * yPlane.rowStride
-            val rowU = sy / 2 * uPlane.rowStride; val rowV = sy / 2 * vPlane.rowStride
+            val sy = y + crop.top
+            yBuffer.position(sy * yPlane.rowStride + crop.left * yStride)
+            yBuffer.get(yRow, 0, yBytes)
+            if (y == 0 || sy % 2 == 0) {
+                uBuffer.position(sy / 2 * uPlane.rowStride + chromaStart * uStride)
+                vBuffer.position(sy / 2 * vPlane.rowStride + chromaStart * vStride)
+                uBuffer.get(uRow, 0, uBytes)
+                vBuffer.get(vRow, 0, vBytes)
+            }
             for (x in 0 until width) {
-                val sx = x + crop.left
-                val yy = ((yBuffer.get(rowY + sx * yPlane.pixelStride).toInt() and 255) - if (fullRange) 0 else 16).coerceAtLeast(0) * yScale
-                val u = (uBuffer.get(rowU + sx / 2 * uPlane.pixelStride).toInt() and 255) - 128
-                val v = (vBuffer.get(rowV + sx / 2 * vPlane.pixelStride).toInt() and 255) - 128
+                val cx = (x + phase) / 2
+                val yy = ((yRow[x * yStride].toInt() and 255) - black).coerceAtLeast(0) * yScale
+                val u = (uRow[cx * uStride].toInt() and 255) - 128
+                val v = (vRow[cx * vStride].toInt() and 255) - 128
                 val r = ((yy + rV * v + 128) shr 8).coerceIn(0, 255)
                 val g = ((yy - gU * u - gV * v + 128) shr 8).coerceIn(0, 255)
                 val b = ((yy + bU * u + 128) shr 8).coerceIn(0, 255)
-                pixels[y * width + x] = (255 shl 24) or (r shl 16) or (g shl 8) or b
+                rgb[y * width + x] = (255 shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(rgb, width, height, Bitmap.Config.ARGB_8888)
     }
     override fun close() {
         lastBitmap?.recycle(); lastBitmap = null; pending = null

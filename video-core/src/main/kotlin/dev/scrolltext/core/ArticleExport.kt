@@ -14,6 +14,8 @@ object ArticleExport {
     /** Join wrapped prose geometrically; explicit gaps, equations and larger paragraph spaces remain. */
     fun paragraphs(lines: List<ArticleLine>): List<String> {
         val sorted = lines.sortedWith(compareBy<ArticleLine> { it.box.top }.thenBy { it.box.left })
+        val heights = sorted.filter { it.kind == BlockKind.TEXT && !it.clipped }.map { it.box.height }.sorted()
+        val bodyHeight = if (heights.size >= 5) heights[heights.size / 2] else 0.0
         val result = mutableListOf<String>()
         var paragraph = StringBuilder()
         var previous: ArticleLine? = null
@@ -26,7 +28,13 @@ object ArticleExport {
             }
             val p = previous
             val gap = if (p != null) line.box.top - p.box.bottom else 0.0
-            val newParagraph = p == null || line.edited || p.edited || gap > maxOf(line.box.height, p.box.height) * .95 ||
+            // Short English lines without ascenders or descenders have a smaller
+            // bounding box. Measure their spacing against the normal line pitch.
+            val uniformPitch = p != null && bodyHeight > 0 &&
+                line.box.centerY - p.box.centerY <= bodyHeight * 2.0 &&
+                minOf(line.box.height, p.box.height) >= bodyHeight * .7
+            val newParagraph = p == null || (gap > maxOf(line.box.height, p.box.height) * .95 && !uniformPitch) ||
+                (line.edited && '\n' in line.text) || (p.edited && '\n' in p.text) ||
                 line.box.left - p.box.left > line.box.height * 1.3 ||
                 Regex("^(第.{1,8}[章节]|[一二三四五六七八九十]+[、.]|[0-9]+[.、]\\s|[•●◆])").containsMatchIn(line.text) ||
                 line.box.height > p.box.height * 1.35 || p.box.height > line.box.height * 1.35
@@ -65,7 +73,7 @@ object ArticleExport {
             flush()
         }
         return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="katex/katex.min.css"><style>body{margin:0;background:${if(dark) "#171c19" else "#f8f7f3"};color:${if(dark) "#e1e7db" else "#252d28"};font:${fontSize.coerceIn(14,26)}px/1.95 system-ui,sans-serif}main{max-width:700px;margin:auto;padding:30px 24px 60px}h1{font-size:1.5em;line-height:1.5;letter-spacing:-.025em;font-weight:650;margin:14px 0 26px;padding-bottom:24px;border-bottom:1px solid ${if(dark) "#465349" else "#e1e7dc"}}p{overflow-wrap:anywhere;margin:1.1em 0}.equation{overflow-x:auto;padding:14px 12px;background:${if(dark) "#26352c" else "#f3f5ec"};border-radius:12px;margin:24px 0}.katex{font-size:1.1em}small{color:${if(dark) "#e1e7db" else "#252d28"};font-size:14px}img{max-width:100%}@media print{body{background:white;color:black}main{max-width:none}}</style></head><body><main>${if (showHeader) "<h1>${escapeHtml(title)}</h1>" else ""}$body</main>
-<style>figure{margin:24px 0;padding:14px;background:${if(dark) "#26352c" else "#f3f5ec"};border-radius:12px}figure img{display:block;max-height:240px;object-fit:contain;margin:auto;border-radius:4px}figcaption,summary{font-size:14px;color:${if(dark) "#e1e7db" else "#252d28"};margin-top:12px}pre{white-space:pre-wrap;font-size:14px;overflow-wrap:anywhere}summary{cursor:pointer}</style><script src="katex/katex.min.js"></script><script src="katex/contrib/auto-render.min.js"></script><script>if(window.renderMathInElement)renderMathInElement(document.querySelector('main'),{delimiters:[{left:'$$$$',right:'$$$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false,trust:false,strict:'ignore',ignoredClasses:['candidate']});</script></body></html>""".replace("'$$$$'", "'\$\$'")
+<link rel="stylesheet" href="katex/katex.min.css"><style>body{margin:0;background:${if(dark) "#121521" else "#f8f9fd"};color:${if(dark) "#dadff0" else "#1b2035"};font:${fontSize.coerceIn(14,26)}px/1.95 system-ui,sans-serif}main{max-width:700px;margin:auto;padding:${if (showHeader) 30 else 2}px 24px 60px}h1{font-size:1.5em;line-height:1.5;letter-spacing:-.025em;font-weight:650;margin:14px 0 26px;padding-bottom:24px;border-bottom:1px solid ${if(dark) "#404862" else "#e5e9ff"}}p{overflow-wrap:anywhere;margin:1.1em 0}.equation{overflow-x:auto;padding:14px 12px;background:${if(dark) "#232b48" else "#eef0ff"};border-radius:12px;margin:24px 0}.katex{font-size:1.1em}small{color:${if(dark) "#dadff0" else "#1b2035"};font-size:14px}img{max-width:100%}@media print{body{background:white;color:black}main{max-width:none}}</style></head><body><main>${if (showHeader) "<h1>${escapeHtml(title)}</h1>" else ""}$body</main>
+<style>figure{margin:24px 0;padding:14px;background:${if(dark) "#232b48" else "#eef0ff"};border-radius:12px}figure img{display:block;max-height:240px;object-fit:contain;margin:auto;border-radius:4px}figcaption,summary{font-size:14px;color:${if(dark) "#dadff0" else "#1b2035"};margin-top:12px}pre{white-space:pre-wrap;font-size:14px;overflow-wrap:anywhere}summary{cursor:pointer}</style><script src="katex/katex.min.js"></script><script src="katex/contrib/auto-render.min.js"></script><script>if(window.renderMathInElement)renderMathInElement(document.querySelector('main'),{delimiters:[{left:'$$$$',right:'$$$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false,trust:false,strict:'ignore',ignoredClasses:['candidate']});</script></body></html>""".replace("'$$$$'", "'\$\$'")
     }
 }

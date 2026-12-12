@@ -57,14 +57,14 @@ internal fun GuideSheet(dismiss: () -> Unit, batterySettings: () -> Unit) {
             "悬浮窗采集" to "新建纪念册 → 悬浮窗采集。授权后进入聊天页，点“开始识别”并框选消息。每滑半屏停留 1～2 秒，点“结束”保存。",
             "聊天录屏" to "新建纪念册 → 导入聊天录屏。选择平台和浏览方向，框选消息，点“整理成纪念册”。图片和表情随文字保存为截图。",
             "文章提取" to "切换到“文章”，导入录屏并框选正文，选择文字或文字与公式，点“提取文章”。",
-            "校对与保存" to "聊天中点击消息；文章中打开“校对”并选择段落。对照原图修改后，打开导出菜单保存。ZIP 阅读包包含原图和阅读页面。"
+            "校对与保存" to "点击聊天消息或在文章中打开“校对”，对照原图修改。选择导出格式，保存到本机。"
         ).forEach { (title, body) ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = Ink)
             }
         }
-        Text("采集时保持亮屏。录屏识别支持暂停和继续。", style = MaterialTheme.typography.bodyMedium, color = Ink)
+        Text("识别和校对在本机完成。ZIP 包含原图，分享前请检查内容。", style = MaterialTheme.typography.bodyMedium, color = Ink)
         ActionRow("后台运行设置", batterySettings, icon = Icons.Outlined.BatteryStd)
     }
 }

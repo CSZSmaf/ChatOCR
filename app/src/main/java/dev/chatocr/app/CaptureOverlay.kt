@@ -22,8 +22,8 @@ class CaptureOverlay(private val context: Context, private val config: CaptureCo
     private lateinit var label: TextView
     private val mode = UiPreferences(context).theme
     private val dark = mode == "dark" || (mode == "system" && context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
-    private val paper = if (dark) Color.rgb(29, 39, 32) else Color.rgb(246, 244, 238)
-    private val ink = if (dark) Color.rgb(165, 212, 189) else Color.rgb(35, 107, 92)
+    private val paper = if (dark) Color.rgb(29, 35, 54) else Color.rgb(248, 249, 253)
+    private val ink = if (dark) Color.rgb(184, 197, 255) else Color.rgb(67, 83, 164)
     private val controlWidth = (56 * context.resources.configuration.fontScale.coerceIn(1f, 1.5f)).toInt()
     private val labelWidth = (136 * context.resources.configuration.fontScale.coerceIn(1f, 1.5f)).toInt()
     private val controlHeight = maxOf(56, (44 * context.resources.configuration.fontScale).toInt())
@@ -34,7 +34,7 @@ class CaptureOverlay(private val context: Context, private val config: CaptureCo
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0) }
     private fun background(color: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(18).toFloat(); setStroke(dp(1), if (dark) 0xFF52665A.toInt() else 0xFFD1DBCF.toInt())
+        setColor(color); cornerRadius = dp(18).toFloat(); setStroke(dp(1), if (dark) 0xFF465177.toInt() else 0xFFDADFF0.toInt())
     }
     private fun item(text: String, click: () -> Unit) = TextView(context).apply {
         this.text = text; textSize = 14f; gravity = Gravity.CENTER; setTextColor(ink); isSingleLine = true
@@ -125,13 +125,13 @@ private class CropView(context: Context, var top: Float, var bottom: Float, priv
     override fun onDraw(canvas: Canvas) {
         getLocationOnScreen(location)
         val y1 = top * screenHeight - location[1]; val y2 = bottom * screenHeight - location[1]
-        p.color = 0x9920352e.toInt(); canvas.drawRect(0f, 0f, width.toFloat(), y1, p); canvas.drawRect(0f, y2, width.toFloat(), height.toFloat(), p)
-        p.color = Color.rgb(172, 230, 194); p.strokeWidth = 3 * d
+        p.color = 0x991B2035.toInt(); canvas.drawRect(0f, 0f, width.toFloat(), y1, p); canvas.drawRect(0f, y2, width.toFloat(), height.toFloat(), p)
+        p.color = Color.rgb(176, 192, 255); p.strokeWidth = 3 * d
         canvas.drawLine(0f, y1, width.toFloat(), y1, p); canvas.drawLine(0f, y2, width.toFloat(), y2, p)
         canvas.drawCircle(width / 2f, y1, 10 * d, p); canvas.drawCircle(width / 2f, y2, 10 * d, p)
         p.color = Color.WHITE; p.textSize = 14 * d; p.textAlign = Paint.Align.CENTER
         canvas.drawText("拖动上下边线，框选聊天消息", width / 2f, (height - 36 * d), p)
-        p.color = Color.rgb(35, 107, 92); buttonRect.set(width * .22f, 24 * d, width * .78f, 70 * d); canvas.drawRoundRect(buttonRect, 16 * d, 16 * d, p)
+        p.color = Color.rgb(67, 83, 164); buttonRect.set(width * .22f, 24 * d, width * .78f, 70 * d); canvas.drawRoundRect(buttonRect, 16 * d, 16 * d, p)
         p.color = Color.WHITE; canvas.drawText(if (startAfter) "确认范围并开始" else "保存范围", width / 2f, 53 * d, p)
     }
     override fun onTouchEvent(event: MotionEvent): Boolean {

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.chatocr.app.ChatVideoModel
 import dev.chatocr.core.*
+import dev.scrolltext.app.defaultRecordingTitle
 import dev.scrolltext.app.ui.CropEditor
 import dev.scrolltext.core.Crop
 
@@ -22,7 +23,7 @@ internal fun videoTime(ms: Long): String = "%d:%02d".format(ms / 60000, ms / 100
 @Composable
 internal fun ChatVideoSheet(model: ChatVideoModel, opened: (String) -> Unit) {
     val video = model.video ?: return
-    var title by rememberSaveable(video.uri.toString()) { mutableStateOf(video.title.take(80)) }
+    var title by rememberSaveable(video.uri.toString()) { mutableStateOf("") }
     var platform by rememberSaveable { mutableStateOf("微信") }
     var group by rememberSaveable { mutableStateOf(false) }
     var older by rememberSaveable { mutableStateOf(true) }
@@ -36,9 +37,9 @@ internal fun ChatVideoSheet(model: ChatVideoModel, opened: (String) -> Unit) {
     var start by rememberSaveable { mutableFloatStateOf(0f) }
     var end by rememberSaveable { mutableFloatStateOf(video.duration.toFloat()) }
     var position by remember { mutableFloatStateOf(model.previewTime.toFloat()) }
-    fun begin() = model.start(CaptureConfig(title.ifBlank { "聊天纪念册" }, platform, leftName.ifBlank { "对方" },
+    fun begin() = model.start(CaptureConfig(title.ifBlank { defaultRecordingTitle(platform) }, platform, leftName.ifBlank { "对方" },
         rightName.ifBlank { "我" }, group, if (older) Direction.OLDER else Direction.NEWER, cropConfirmed = true),
-        ChatVideoSource(video.uri.toString(), video.title, video.duration, start.toLong(), end.toLong(), left, top, right, bottom), opened)
+        ChatVideoSource(video.uri.toString(), "", video.duration, start.toLong(), end.toLong(), left, top, right, bottom), opened)
     val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { begin() }
     ArchiveSheet("导入聊天录屏", dismiss = { if (!model.busy) model.dismiss() }, footer = {
         Button({ if (Build.VERSION.SDK_INT >= 33) notification.launch(Manifest.permission.POST_NOTIFICATIONS) else begin() },
@@ -46,7 +47,7 @@ internal fun ChatVideoSheet(model: ChatVideoModel, opened: (String) -> Unit) {
             Text(if (model.busy) "正在准备…" else "整理成纪念册")
         }
     }) {
-        TextField(title, { title = it.take(80) }, label = { Text("纪念册名称") }, singleLine = true,
+        TextField(title, { title = it.take(80) }, label = { Text("名称（选填）") }, singleLine = true,
             colors = archiveFieldColors(), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
         ChoiceGroup(listOf("微信" to "微信", "QQ" to "QQ", "其他" to "其他"), platform, { platform = it })
         ChoiceGroup(listOf("single" to "单聊", "group" to "群聊"), if (group) "group" else "single", { group = it == "group" })

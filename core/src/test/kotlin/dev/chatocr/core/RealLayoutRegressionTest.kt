@@ -42,6 +42,25 @@ class RealLayoutRegressionTest {
         gate.offer(10000, false); assertFalse(gate.ready(10449)); assertTrue(gate.ready(10450))
     }
 
+    @Test fun imageBoundsRecoverTheBorderButStopAtOtherMessages() {
+        val center = Box(140f, 350f, 400f, 550f)
+        val image = Box(134f, 344f, 406f, 590f)
+        val group = Box(134f, 290f, 406f, 720f)
+        assertEquals(image, ChatLayout.mediaBounds(center, listOf(image)))
+        assertEquals(center, ChatLayout.mediaBounds(center, listOf(group)))
+    }
+
+    @Test fun smallNumbersInAChatBubbleStayMessageText() {
+        val w = 200
+        val pixels = IntArray(w * 300) { 0xffeeeeee.toInt() }
+        for (y in 50 until 70) for (x in 150 until 178) pixels[y * w + x] = 0xff0099f5.toInt()
+        val bubble = Box(750f, 250f, 890f, 350f)
+        val line = OcrLine("08:42", Box(778f, 291f, 862f, 309f))
+        val layout = ChatLayout.classify(pixels, w, 300, listOf(bubble), listOf(line))
+        val result = ChatParser.parse(listOf(line), layout.text, 1500f, false, layout.sides)
+        assertEquals(Kind.TEXT, result.single().kind)
+        assertEquals(Side.RIGHT, result.single().side)
+    }
     @Test fun screenshotTypographyAndColoredLongBubbleAreSeparated() {
         val width = 200; val height = 300
         val pixels = IntArray(width * height) { 0xffeeeeee.toInt() }
@@ -59,6 +78,24 @@ class RealLayoutRegressionTest {
         assertEquals(listOf(outgoing), layout.text)
         assertEquals(Side.RIGHT, layout.sides[outgoing])
         assertEquals(Side.RIGHT, ChatParser.parse(lines.drop(1), layout.text, 1500f, false, layout.sides).single().side)
+    }
+
+    @Test fun aBetterEdgeReadingCanReplaceAnEmptyStripWithoutCertifyingIt() {
+        val s = Session()
+        val assembler = ChatAssembler(s)
+        val edge = "画面边缘，可能不完整"
+        val strip = Candidate("[非文字内容 · 查看原图]", Side.LEFT, Kind.MEDIA,
+            Box(120f, 984f, 710f, 1000f), listOf(edge, "非文字内容，请查看原图"))
+        val line = Candidate("明天见", Side.LEFT, Kind.TEXT, Box(120f, 918f, 710f, 1000f), listOf(edge))
+        assembler.merge(listOf(strip), "a", 1000f)
+        assembler.merge(listOf(line), "b", 1000f, -66f)
+        val result = s.messages.single()
+        assertEquals("明天见", result.text)
+        assertEquals(Kind.TEXT, result.kind)
+        assertEquals(listOf(edge), result.flags)
+        assembler.merge(listOf(line.copy(box = Box(120f, 818f, 710f, 948f), text = "明天见，九点", flags = emptyList())), "c", 1000f, -100f)
+        assertEquals("明天见，九点", s.messages.single().text)
+        assertTrue(result.flags.isEmpty())
     }
 
     @Test fun unreadableFrameDoesNotAddAnImageCopyOfTheSameTextBubble() {

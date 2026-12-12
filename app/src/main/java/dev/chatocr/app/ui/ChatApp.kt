@@ -1,6 +1,5 @@
 package dev.chatocr.app.ui
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +14,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import dev.chatocr.app.*
 import dev.chatocr.core.*
@@ -44,13 +44,11 @@ fun ChatApp(store: SessionStore, revision: Int, notice: String, overlayAllowed: 
     fun switchLibrary(value: String) { library = value; preferences.library = value }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             switchLibrary("articles"); videoModel.importVideo(uri)
         }
     }
     val chatVideoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             switchLibrary("chats"); chatVideoModel.importVideo(uri)
         }
     }
@@ -100,7 +98,7 @@ fun ChatApp(store: SessionStore, revision: Int, notice: String, overlayAllowed: 
                                 else -> if (videoJob.running && videoJob.articleId == item.id) "提取中" else "待继续"
                             })
                     } else summaries.map { LibraryBook(it.id, it.title, "${it.platform} · ${it.count} 条", it.pending, it.id == lastSession, status = if (it.incomplete) "待继续" else "") }
-                    ArchiveHome(books, if (articles) false else loading, library, { selected = null; videoModel.screen = "home"; switchLibrary(it) },
+                    ArchiveHome(books, preferences, if (articles) false else loading, library, { selected = null; videoModel.screen = "home"; switchLibrary(it) },
                         if (articles) "" else localError.ifBlank { notice },
                         open = { id -> if (articles) {
                             lastArticle = id; preferences.lastArticle = id; videoModel.openArticle(id)
@@ -132,8 +130,13 @@ fun ChatApp(store: SessionStore, revision: Int, notice: String, overlayAllowed: 
                 else home()
             }
             if (createMenu) ArchiveSheet("新建纪念册", dismiss = { createMenu = false }) {
-                ActionRow("悬浮窗采集", { createMenu = false; setup = true }, icon = Icons.Outlined.FilterCenterFocus)
-                ActionRow("导入聊天录屏", { createMenu = false; chatVideoPicker.launch(arrayOf("video/*")) }, icon = Icons.Outlined.VideoLibrary)
+                Surface(color = Panel, shape = MaterialTheme.shapes.large) {
+                    Column {
+                        ActionRow("悬浮窗采集", { createMenu = false; setup = true }, icon = Icons.Outlined.FilterCenterFocus)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Line)
+                        ActionRow("导入聊天录屏", { createMenu = false; chatVideoPicker.launch(arrayOf("video/*")) }, icon = Icons.Outlined.VideoLibrary)
+                    }
+                }
             }
             ChatVideoSheet(chatVideoModel, opened = { open(it); refresh++ })
             if (chatVideoModel.error != null && chatVideoModel.video == null) AlertDialog(onDismissRequest = { chatVideoModel.error = null },

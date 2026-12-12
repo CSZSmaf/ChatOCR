@@ -20,7 +20,19 @@ class ArticleAssembler(initial: List<ArticleLine> = emptyList(), duplicates: Int
     private fun bucket(y: Double) = floor(y / 128).toInt()
     // Anchor matching may ignore punctuation; consensus must distinguish 1.0 from 10
     // and < from >. Keep the winning text verbatim and flag supported alternatives.
-    private fun readingKey(text: String) = text.filterNot { it.isWhitespace() }
+    private fun readingKey(text: String) = buildString {
+        var space = false
+        for (c in text) {
+            if (c.isWhitespace()) {
+                space = true
+                continue
+            }
+            if (space && c.isLatinLetter() && lastOrNull()?.isLatinLetter() == true) append(' ')
+            append(c)
+            space = false
+        }
+    }
+    private fun Char.isLatinLetter() = this in 'a'..'z' || this in 'A'..'Z'
     private fun index(line: ArticleLine) {
         byId[line.id] = line
         val n = normalizedText(line.text); normalized[line.id] = n

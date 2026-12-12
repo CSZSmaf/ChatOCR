@@ -7,7 +7,8 @@ import dev.chatocr.app.RecognitionGate
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
+import dev.chatocr.app.SourceAccess
+import dev.chatocr.app.UiPreferences
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -17,7 +18,10 @@ import dev.scrolltext.app.processing.*
 import dev.scrolltext.core.*
 import kotlinx.coroutines.*
 
-data class ImportedVideo(val uri: Uri, val title: String, val duration: Long, val preview: Bitmap)
+internal fun defaultRecordingTitle(label: String): String =
+    "$label · " + java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("MM.dd"))
+
+data class ImportedVideo(val uri: Uri, val duration: Long, val preview: Bitmap)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val store = ArticleStore(application)
@@ -42,6 +46,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+    fun home() {
+        previewJob?.cancel()
+        video = null
+        article = null
+        screen = "home"
+        refresh()
     }
     fun refresh() { viewModelScope.launch {
         try { library = withContext(Dispatchers.IO) { store.list() } }
@@ -73,10 +84,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val imported = withContext(Dispatchers.IO) {
                     val context = getApplication<Application>()
-                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(0).substringBeforeLast('.') else "我的文章"
-                    } ?: "我的文章"
-                    VideoFrames(context, uri).use { frames -> ImportedVideo(uri, name, frames.durationMs, preview(frames.frame(0))) }
+                    VideoFrames(context, uri).use { frames -> ImportedVideo(uri, frames.durationMs, preview(frames.frame(0))) }
                 }
                 video?.preview?.recycle(); video = imported; previewTime = 0; screen = "import"
             } catch (e: Exception) { error = UiMessage.failure(e, "请选择相册中可播放的录屏") }
@@ -107,8 +115,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 require(config.crop.valid() && config.endMs - config.startMs >= 500) { "请选择至少半秒的视频片段与有效正文区域。" }
                 val draft = Article(title = config.title.ifBlank { "我的文章" }, config = config)
-                withContext(Dispatchers.IO) { store.save(draft) }
+                withContext(Dispatchers.IO) {
+                    store.save(draft)
+                    SourceAccess.retain(getApplication(), draft.id, config.uri)
+                }
                 ContextCompat.startForegroundService(getApplication(), Intent(getApplication(), ProcessingService::class.java).putExtra("id", draft.id))
+                previewJob?.cancel(); video = null
                 article = draft; screen = "processing"; refresh()
             } catch (e: Exception) { error = UiMessage.failure(e, "请重新打开后重试") }
             finally { busy = false }
@@ -149,11 +161,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             catch (e: Exception) { if (e is CancellationException) throw e; error = UiMessage.failure(e, "请检查存储空间后重新保存") }
         }
     }
+    fun deleteArticle(id: String) {
+        if (busy || article?.id != id) return
+        val job = JobBus.state.value
+        if (job.running && job.articleId == id) { error = "请先暂停识别"; return }
+        busy = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    store.delete(id)
+                    UiPreferences(getApplication()).forget(id)
+                }
+                article = null
+                library = library.filterNot { it.id == id }
+                screen = "home"; refresh()
+            } catch (e: Exception) { error = UiMessage.failure(e, "请重新打开文章后删除") }
+            finally { busy = false }
+        }
+    }
+
     fun removeLine(id: Int) {
         val current = article ?: return
-        val updated = current.copy(lines = current.lines.filterNot { it.id == id })
+        val index = current.lines.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val checkpoint = current.checkpoint?.let {
+            if (index < it.checkedLines) it.copy(checkedLines = it.checkedLines - 1) else it
+        }
+        val updated = current.copy(lines = current.lines.filterNot { it.id == id }, checkpoint = checkpoint)
         viewModelScope.launch {
-            try { withContext(Dispatchers.IO) { store.save(updated) }; article = updated; refresh() }
+            try { withContext(Dispatchers.IO) { store.save(updated); store.pruneSources(updated) }; article = updated; refresh() }
             catch (e: Exception) { if (e is CancellationException) throw e; error = UiMessage.failure(e, "请检查存储空间后重新保存") }
         }
     }

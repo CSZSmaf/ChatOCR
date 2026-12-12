@@ -12,9 +12,9 @@ object ChatExport {
         val ordered = session.ordered().map { m ->
             if (m.kind == Kind.GAP) time = null
             if (m.kind == Kind.TIME) time = m.displayText
-            m.copy(visibleTimeContext = time)
+            m.copy(visibleTimeContext = time, senderVotes = null)
         }
-        return gson.toJson(session.copy(messages = ordered.toMutableList(), video = session.video?.copy(uri = "")))
+        return gson.toJson(session.copy(messages = ordered.toMutableList(), video = session.video?.copy(uri = "", name = "")))
     }
     fun fromJson(json: String): Session = gson.fromJson(json, Session::class.java).also {
         require(it.schemaVersion == 1) { "不支持的存档版本" }
@@ -41,7 +41,7 @@ object ChatExport {
         val frameTimes = session.frames.associate { it.id to it.videoTimeMs }
         val frameNumbers = session.frames.mapIndexed { index, frame -> frame.id to index + 1 }.toMap()
         append("""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"><title>$title</title><style>
-            *{box-sizing:border-box}body{margin:0;background:#f6f4ee;color:#20352e;font:16px/1.75 system-ui,sans-serif}main{max-width:840px;margin:auto;padding:52px 24px}header{border-bottom:1px solid #d4dcd2;padding-bottom:28px;margin-bottom:36px}.eyebrow{color:#236b5c;font-size:14px}h1{font-size:32px;line-height:1.35;font-weight:600}small,.meta{color:#20352e;font-size:14px}.row{display:flex;flex-direction:column;align-items:flex-start;margin:22px 0}.row.right{align-items:flex-end}.bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%;padding:14px 20px;background:#fff;border:1px solid #e3e7df;border-radius:4px 18px 18px 18px}.right .bubble{background:#ddebe1;border-radius:18px 4px 18px 18px}.name{font-size:14px;margin:0 4px 6px}.time{text-align:center;color:#20352e;font-size:14px;margin:28px 0}.gap{background:#f7e7cd;padding:16px;border-radius:12px}.flag{font-size:14px;color:#75471c}a{color:#236b5c}details{font-size:14px}footer{border-top:1px solid #d4dcd2;margin-top:40px;padding-top:20px;font-size:14px;color:#20352e}@media print{body{background:white}.row{break-inside:avoid}}
+            *{box-sizing:border-box}body{margin:0;background:#f8f9fd;color:#1b2035;font:16px/1.75 system-ui,sans-serif}main{max-width:840px;margin:auto;padding:52px 24px}header{border-bottom:1px solid #dadff0;padding-bottom:28px;margin-bottom:36px}.eyebrow{color:#4353a4;font-size:14px}h1{font-size:32px;line-height:1.35;font-weight:600}small,.meta{color:#1b2035;font-size:14px}.row{display:flex;flex-direction:column;align-items:flex-start;margin:22px 0}.row.right{align-items:flex-end}.bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-width:88%;padding:14px 20px;background:#fff;border:1px solid #e4e8f5;border-radius:4px 18px 18px 18px}.right .bubble{background:#e3e8ff;border-radius:18px 4px 18px 18px}.name{font-size:14px;margin:0 4px 6px}.time{text-align:center;color:#1b2035;font-size:14px;margin:28px 0}.gap{background:#f7e7cd;padding:16px;border-radius:12px}.flag{font-size:14px;color:#75471c}a{color:#4353a4}details{font-size:14px}footer{border-top:1px solid #dadff0;margin-top:40px;padding-top:20px;font-size:14px;color:#1b2035}@media print{body{background:white}.row{break-inside:avoid}}
             </style></head><body><main><header><div class="eyebrow">拾语</div><h1>$title</h1>""".trimIndent())
         val day = SimpleDateFormat("yyyy.MM.dd", Locale.ROOT).format(Date(session.createdAt))
         append("<div class=meta>${escape(session.config.platform)} · ${session.count()} 条记录 · 整理于 $day</div></header>")

@@ -219,7 +219,6 @@ class CaptureService : Service() {
     private fun fail(error: Throwable) {
         recording = false
         hint = UiMessage.failure(error, "请重新打开后继续识别")
-        android.util.Log.e("ChatOCR", "Capture paused", error)
         session?.error = hint; publish()
     }
     private fun pause() { recording = false; hint = "已暂停 · 可继续识别"; publish() }
@@ -278,7 +277,7 @@ class CaptureService : Service() {
                         getSystemService(NotificationManager::class.java).notify(22,
                             NotificationCompat.Builder(this@CaptureService, CHANNEL).setSmallIcon(R.drawable.ic_chatocr)
                                 .setContentTitle(if (s.error == null) "纪念册已保存 · ${s.count()} 条" else "采集提示")
-                                .setContentText(s.error ?: "${s.config.title} · 点击阅读或导出")
+                                .setContentText(if (s.error == null) "点击阅读或导出" else "打开拾语查看")
                                 .setContentIntent(open).setAutoCancel(true).build())
                     }
                     stopSelf()

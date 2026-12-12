@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -27,10 +26,7 @@ class ChatVideoModel(application: Application) : AndroidViewModel(application) {
             try {
                 video = withContext(Dispatchers.IO) {
                     val context = getApplication<Application>()
-                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0).substringBeforeLast('.') else "聊天录屏"
-                    } ?: "聊天录屏"
-                    VideoFrames(context, uri).use { ImportedVideo(uri, name, it.durationMs, thumbnail(it.frame(0))) }
+                    VideoFrames(context, uri).use { ImportedVideo(uri, it.durationMs, thumbnail(it.frame(0))) }
                 }
                 previewTime = 0
             } catch (e: Exception) { if (e is CancellationException) throw e; error = UiMessage.failure(e, "请选择相册中可播放的录屏") }
@@ -57,7 +53,10 @@ class ChatVideoModel(application: Application) : AndroidViewModel(application) {
             try {
                 require(source.endMs - source.startMs >= 500) { "请选择至少半秒的片段" }
                 val session = Session(config = config, video = source, status = "录屏待识别")
-                withContext(Dispatchers.IO) { SessionStore(getApplication()).save(session) }
+                withContext(Dispatchers.IO) {
+                    SessionStore(getApplication()).save(session)
+                    SourceAccess.retain(getApplication(), session.id, source.uri)
+                }
                 launchService(session.id)
                 video = null; opened(session.id)
             } catch (e: Exception) { if (e is CancellationException) throw e; error = UiMessage.failure(e, "请重新开始识别") }

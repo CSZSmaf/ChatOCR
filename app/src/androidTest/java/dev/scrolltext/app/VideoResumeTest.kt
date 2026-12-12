@@ -31,13 +31,14 @@ class VideoResumeTest {
         val interrupted = Article(title = "中断恢复结果", config = config); store.save(interrupted)
         try {
             VideoProcessor(context, store).run(interrupted) { state ->
-                if (state.frames >= 9 && state.message.startsWith("分析滚动位置")) throw SimulatedLoss()
+                if (state.message.startsWith("分析滚动位置") && (interrupted.checkpoint?.timeMs ?: 0) >= 10_000) throw SimulatedLoss()
             }
             fail("Must interrupt before completion")
         } catch (_: SimulatedLoss) { }
         // Discard all in-memory state, including newer votes after the last durable checkpoint.
         val freshStore = ArticleStore(context); val restored = freshStore.load(interrupted.id)
-        assertTrue(restored.checkpoint!!.timeMs > 0)
+        assertTrue(restored.checkpoint!!.timeMs in 1 until config.endMs - 1)
+        assertEquals("video", restored.checkpoint!!.stage)
         val savedTime = restored.checkpoint!!.timeMs
         VideoProcessor(context, freshStore).run(restored) { }
         assertEquals(uninterrupted.lines.map { it.text }, restored.lines.map { it.text })
@@ -68,6 +69,29 @@ class VideoResumeTest {
         assertEquals(19, restored.lines.count { it.kind == BlockKind.TEXT })
         assertEquals(1, restored.lines.count { it.kind == BlockKind.FORMULA })
         assertTrue(restored.lines.filter { it.kind == BlockKind.FORMULA }.all { it.needsReview })
+    }
+
+    @Test fun pausedProseReviewResumesAtTheNextLine() = runBlocking {
+        val store = ArticleStore(context)
+        val article = Article(title = "断点校对", config = config())
+        try {
+            VideoProcessor(context, store).run(article) { state ->
+                if (state.message.startsWith("核对正文") && (article.checkpoint?.checkedLines ?: 0) >= 4) throw SimulatedLoss()
+            }
+            fail("Expected an interruption during line review")
+        } catch (_: SimulatedLoss) { store.save(article) }
+        val saved = store.load(article.id)
+        assertEquals("text", saved.checkpoint!!.stage)
+        assertEquals(4, saved.checkpoint!!.checkedLines)
+        val decoded = saved.metrics["decodedFrames"]
+        val prefix = saved.lines.take(4).map { it.text to it.readings.size }
+        val expected = saved.lines.drop(4).count(ProseReview::shouldRead)
+        val before = saved.metrics["lineChecks"] ?: 0L
+        VideoProcessor(context, store).run(saved) {}
+        assertEquals(decoded, saved.metrics["decodedFrames"])
+        assertEquals(before + expected, saved.metrics["lineChecks"])
+        assertEquals(prefix, saved.lines.take(4).map { it.text to it.readings.size })
+        assertNull(saved.checkpoint)
     }
 
 }

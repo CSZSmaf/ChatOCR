@@ -66,6 +66,10 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
+        lifecycleScope.launch(Dispatchers.IO) {
+            dev.scrolltext.app.data.ArticleStore(applicationContext).cleanExpiredShares()
+        }
         store = SessionStore(this)
         openSession.value = intent.getStringExtra("sessionId")
         openArticle.value = intent.getStringExtra("articleId")

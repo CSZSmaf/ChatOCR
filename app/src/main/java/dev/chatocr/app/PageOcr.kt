@@ -68,8 +68,13 @@ class PageOcr(context: Context,
             }
         }
         // Dates, nicknames and system notices use the same recognizer with their detected row bounds.
+        val messageBoxes = boxes + mediaBoxes
         for (line in lines.toList()) {
-            if (boxes.any { it.contains(line.box.centerX, line.box.centerY) } || mediaBoxes.any { it.contains(line.box.centerX, line.box.centerY) }) continue
+            if (messageBoxes.any { it.contains(line.box.centerX, line.box.centerY) }) continue
+            if (ChatParser.avatarMark(line, messageBoxes, layout.sides)) {
+                lines.remove(line)
+                continue
+            }
             val fresh = chinese.line(bitmap, line.box)
             if (fresh != null && fresh.confidence >= .85f) { lines.remove(line); lines += fresh.copy(box = line.box) }
         }
@@ -87,7 +92,7 @@ class PageOcr(context: Context,
                 if (box.top < 36 || box.bottom > bitmap.height * scale - 36) add("画面边缘，可能不完整")
                 if (side == Side.UNKNOWN) add("发送方待确认")
                 if (group && side == Side.LEFT) add(if (name == null) "群成员待确认" else "群成员昵称来自识别，请核对")
-            }, sender = name?.text?.trim())
+            }, sender = name?.text?.trim(), senderConfidence = if (name != null && name.box.top >= 8) name.confidence else 0f)
         }
         lastTiming = OcrTiming(pageFinished - started, SystemClock.elapsedRealtime() - pageFinished,
             SystemClock.elapsedRealtime() - started, boxes.size, boxes.size, 0)
@@ -97,7 +102,8 @@ class PageOcr(context: Context,
             val confidence = quality(lines.filter { candidate.box.contains(it.box.centerX, it.box.centerY) }).toFloat()
             candidate.copy(recognitionAlternatives = variants, confidence = confidence,
                 flags = candidate.flags + if (candidate.kind == Kind.TEXT && confidence < .85f) listOf("两次识别文字不同，请核对") else emptyList())
-        } + media).sortedBy { it.box.top }
+        } + media).map { if (it.kind == Kind.MEDIA) it.copy(box = ChatLayout.mediaBounds(it.box, foreground)) else it }
+            .sortedBy { it.box.top }
     }
     override fun close() { recognizer.close(); if (chineseRuntime.isInitialized()) chinese.close() }
     companion object {

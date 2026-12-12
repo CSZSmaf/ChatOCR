@@ -1,10 +1,9 @@
 package dev.chatocr.app
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import java.io.FileNotFoundException
 
-/** Only curated messages reach the UI; diagnostic details stay in the device log. */
+/** Only curated messages reach the UI. */
 object UiMessage {
     // Keys also cover messages saved by earlier app versions.
     private val messages = mapOf(
@@ -42,7 +41,6 @@ object UiMessage {
 
     fun failure(error: Throwable, fallback: String): String {
         if (error is CancellationException) throw error
-        Log.w("Shiyu", fallback, error)
         return display(error.message) ?: when (error) {
             is SecurityException -> "请重新选择文件并授权访问"
             is FileNotFoundException -> "请重新选择文件"

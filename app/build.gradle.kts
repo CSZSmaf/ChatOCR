@@ -10,10 +10,19 @@ android {
         applicationId = "dev.chatocr.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.5.4"
+        versionCode = 13
+        versionName = "0.5.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += (providers.gradleProperty("targetAbi").orNull?.split(",") ?: listOf("arm64-v8a", "x86_64")) }
+    }
+    buildTypes {
+        create("offline") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            // Keep local installations upgradable from the previous development builds.
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+        }
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }

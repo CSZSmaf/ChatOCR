@@ -7,6 +7,26 @@ data class MergeResult(val added: Int, val gap: Boolean, val aligned: Boolean)
 /** Spatial deduplication, never global string uniqueness. Original OCR is retained on edits. */
 class ChatAssembler(private val session: Session) {
     private val index = SpatialMessageIndex(session.messages)
+    // Count a nickname only on the aligned message. Equal text from another
+    // group member or another row is never a vote for this sender.
+    private fun observeSender(message: Message, candidate: Candidate) {
+        val name = candidate.sender?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (message.reviewed) return
+        if (message.sender == null) message.sender = name
+        if (!session.config.group || message.side != Side.LEFT) return
+        val votes = message.senderVotes ?: mutableMapOf<String, Int>().also { message.senderVotes = it }
+        if (name !in votes && votes.size >= 4) return
+        val weight = if (candidate.senderConfidence >= .90f) 1 else 0
+        votes[name] = ((votes[name] ?: 0) + weight).coerceAtMost(1000)
+        val best = votes.maxByOrNull { it.value } ?: return
+        if (best.value >= 2 && best.value > (votes[message.sender] ?: 0)) message.sender = best.key
+        if (votes.size > 1 || name != message.sender) {
+            if ("群成员待确认" !in message.flags) message.flags += "群成员待确认"
+        } else if (best.value >= 2) {
+            message.flags.removeAll { it == "群成员待确认" || it == "群成员昵称来自识别，请核对" }
+        }
+    }
+
     fun merge(candidates: List<Candidate>, frameId: String, height: Float, contentShift: Float? = null): MergeResult {
         if (candidates.isEmpty()) return MergeResult(0, false, false)
         val previous = session.lastAnchors
@@ -72,6 +92,14 @@ class ChatAssembler(private val session: Session) {
                 val oldTop = m.extentTop ?: (m.y - (m.evidence.firstOrNull()?.box?.height ?: 36f) / 2)
                 val oldBottom = m.extentBottom ?: (m.y + (m.evidence.firstOrNull()?.box?.height ?: 36f) / 2)
                 val intersection = minOf(oldBottom, bottom) - maxOf(oldTop, top)
+                if (m.kind == Kind.MEDIA && c.kind == Kind.MEDIA && anchorOffset != null &&
+                    (partial != m.flags.any { it.startsWith("画面边缘") })) {
+                    val fullHeight = if (partial) oldBottom - oldTop else bottom - top
+                    val clippedHeight = if (partial) bottom - top else oldBottom - oldTop
+                    val oldBox = m.evidence.maxByOrNull { it.box.width }?.box
+                    if (clippedHeight < fullHeight * .6f && intersection >= clippedHeight * .45f &&
+                        oldBox != null && abs(oldBox.left - c.box.left) < 18 && abs(oldBox.right - c.box.right) < 18) return true
+                }
                 if ((partial || m.flags.any { it.startsWith("画面边缘") }) && (m.kind == Kind.MEDIA || c.kind == Kind.MEDIA) &&
                     minOf(oldBottom - oldTop, bottom - top) < 45) return intersection > -12
                 return intersection > 0 && intersection > minOf(oldBottom - oldTop, bottom - top) * .72f - 10f
@@ -101,8 +129,16 @@ class ChatAssembler(private val session: Session) {
                 val tolerance = if (m.kind != c.kind) 45 else 25
                 return intersection / union > .60f && abs(bounds.left - c.box.left) < tolerance && abs(bounds.right - c.box.right) < tolerance
             }
+            fun sameClock(m: Message): Boolean {
+                if (c.kind != Kind.TIME || m.kind != Kind.TIME || anchorOffset == null || abs(m.y - y) > 15f) return false
+                val a = normalized(m.text); val b = normalized(c.text)
+                return (bareTime.matches(a) && b.endsWith(a) && b.dropLast(a.length).lastOrNull()?.isDigit() == false) ||
+                    (bareTime.matches(b) && a.endsWith(b) && a.dropLast(b.length).lastOrNull()?.isDigit() == false)
+            }
             fun matchRank(m: Message): Int = when {
                 normalized(m.text) == normalized(c.text) -> 0
+                sameClock(m) -> 1
+                m.kind == Kind.TIME && c.kind == Kind.TIME -> 3
                 similar(m.text, c.text) -> 1
                 sameBubble(m) -> 2
                 else -> 3
@@ -128,7 +164,14 @@ class ChatAssembler(private val session: Session) {
                     (c.side == Side.UNKNOWN || existing.side == Side.UNKNOWN) && (sameBubble(existing) || normalized(existing.text) == normalized(c.text)))
             if (compatible) {
                 existing!!
-                val recoveredText = existing.kind == Kind.MEDIA && c.kind == Kind.TEXT && !partial
+                // At the end of a scroll the best available line can still touch the crop.
+                // Replace a narrow unreadable edge with the larger reading, keeping its flag.
+                val improvesEdge = oldPartial && partial && c.kind == Kind.TEXT &&
+                    c.flags.none { it.startsWith("未定位") } &&
+                    c.box.height > (existing.extentBottom ?: bottom) - (existing.extentTop ?: top) + 18 &&
+                    (existing.kind == Kind.MEDIA && existing.flags.any { it.startsWith("非文字") } ||
+                        existing.kind == Kind.TEXT && normalized(c.text).contains(normalized(existing.text)))
+                val recoveredText = existing.kind == Kind.MEDIA && c.kind == Kind.TEXT && (!partial || improvesEdge)
                 val locatedText = existing.flags.any { it.startsWith("未定位") } && c.flags.none { it.startsWith("未定位") }
                 if (lineOffset != null && "多行文字对齐，请核对" !in existing.flags) existing.flags += "多行文字对齐，请核对"
                 if (existing.side == Side.UNKNOWN && c.side != Side.UNKNOWN) {
@@ -153,7 +196,9 @@ class ChatAssembler(private val session: Session) {
                     if (!partial && !oldPartial && existing.kind == Kind.TEXT && c.kind == Kind.TEXT && "多帧文字不一致" !in existing.flags) existing.flags += "多帧文字不一致"
                     val oldQuality = existing.recognitionConfidence ?: 0f
                     val moreVotes = (existing.observations[currentKey] ?: 0) > (existing.observations[originalKey] ?: 0)
-                    if (!partial && c.kind != Kind.MEDIA && (oldPartial || recoveredText || c.confidence > oldQuality + .06f || moreVotes && c.confidence >= oldQuality - .08f)) {
+                    val prefer = if (sameClock(existing)) currentKey.length > originalKey.length
+                        else oldPartial || recoveredText || c.confidence > oldQuality + .06f || moreVotes && c.confidence >= oldQuality - .08f
+                    if ((!partial || improvesEdge) && c.kind != Kind.MEDIA && prefer) {
                         existing.text = c.text; existing.recognitionConfidence = c.confidence
                     }
                 }
@@ -162,9 +207,9 @@ class ChatAssembler(private val session: Session) {
                     if (!partial && oldPartial && existing.evidence.size >= 4) existing.evidence.removeAt(existing.evidence.lastIndex)
                     if (existing.evidence.size < 4) existing.evidence += Evidence(frameId, c.box)
                 }
-                if (existing.sender == null && c.sender != null) existing.sender = c.sender
-                if (!partial) {
-                    existing.flags.removeAll { it.startsWith("画面边缘") }
+                observeSender(existing, c)
+                if (!partial || improvesEdge) {
+                    if (!partial) existing.flags.removeAll { it.startsWith("画面边缘") }
                     if (oldPartial || recoveredText || locatedText) {
                         existing.y = y; existing.extentTop = top; existing.extentBottom = bottom; existing.kind = c.kind
                         if (c.kind == Kind.TEXT) {
@@ -184,6 +229,7 @@ class ChatAssembler(private val session: Session) {
                     sender = c.sender, flags = flags, evidence = mutableListOf(Evidence(frameId, c.box)),
                     extentTop = top, extentBottom = bottom, observations = mutableMapOf(normalized(c.text) to 1),
                     variants = c.recognitionAlternatives.take(8).toMutableList(), recognitionConfidence = c.confidence)
+                observeSender(m, c)
                 session.messages += m
                 index.update(m)
                 used += m.id
@@ -200,7 +246,11 @@ class ChatAssembler(private val session: Session) {
                 val top = fragment.extentTop ?: continue; val bottom = fragment.extentBottom ?: continue
                 val possible = listOf(Side.LEFT, Side.RIGHT, Side.SYSTEM).flatMap { index.overlapping(fragment.segment, it, top, bottom) }
                 val target = possible.singleOrNull { m ->
-                    if (m.id == fragment.id || m.kind != Kind.TEXT || m.flags.any { it.startsWith("未定位") }) false
+                    if (m.kind == Kind.TIME && fragment.side == Side.UNKNOWN && bounds.height < 22f &&
+                        fragment.flags.any { it.startsWith("画面边缘") } && abs(fragment.y - m.y) < 16f) {
+                        val clock = m.evidence.firstOrNull()?.box
+                        clock != null && bounds.left >= clock.left - 16 && bounds.right <= clock.right + 16
+                    } else if (m.id == fragment.id || m.kind != Kind.TEXT || m.flags.any { it.startsWith("未定位") }) false
                     else {
                         val b = m.evidence.maxByOrNull { it.box.width * it.box.height }?.box
                         b != null && bounds.left >= b.left - 15 && bounds.right <= b.right + 15 &&
@@ -261,6 +311,7 @@ class ChatAssembler(private val session: Session) {
     companion object {
         private val whitespace = Regex("\\s+")
         private val digits = Regex("\\d+")
+        private val bareTime = Regex("\\d{1,2}:\\d{2}")
         fun normalized(s: String) = s.replace(whitespace, "").lowercase()
             .replace('“', '"').replace('”', '"').replace('，', ',').replace('：', ':').replace('？', '?').replace('！', '!')
         fun similar(a: String, b: String): Boolean {

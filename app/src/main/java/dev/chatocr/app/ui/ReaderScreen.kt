@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -59,7 +60,7 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
     }
     val s = data?.session
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(back) { Icon(Icons.Outlined.ArrowBack, "返回纪念册") }
+        IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回纪念册") }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(s?.config?.title ?: "纪念册", style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (s != null) Text("${s.config.platform} · ${if (videoActive) video.count else s.count()} 条", color = Ink, fontSize = 14.sp)
@@ -79,7 +80,7 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
     if (notice.startsWith("正在导出") || notice.startsWith("导出") || notice.startsWith("删除：")) {
         if (notice.startsWith("正在导出")) LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(notice, fontSize = 14.sp, lineHeight = 18.sp,
-            color = if (notice.startsWith("导出：") || notice.startsWith("删除：")) MaterialTheme.colorScheme.error else Green,
+            color = if (notice.startsWith("导出：") || notice.startsWith("删除：")) MaterialTheme.colorScheme.error else Accent,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
     }
     if (s == null) { if (error.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth()); return }
@@ -106,7 +107,7 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
             singleLine = true, leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(14.dp),
             colors = archiveFieldColors(), modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp))
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            Row(Modifier.widthIn(max = 240.dp).selectableGroup()) {
+            Row((if (!active && s.video?.complete == true) Modifier.fillMaxWidth() else Modifier.widthIn(max = 240.dp)).selectableGroup()) {
                 ReaderTab("阅读", !onlyReview, { onlyReview = false }, Modifier.weight(1f))
                 ReaderTab("待校对 ${s.pending()}", onlyReview, { onlyReview = true }, Modifier.weight(1f))
             }
@@ -115,11 +116,11 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
         }
         if (videoActive) {
             LinearProgressIndicator(progress = { video.progress }, modifier = Modifier.fillMaxWidth())
-            Text("已整理 ${video.count} 条 · ${videoTime(video.positionMs)}", color = Green, modifier = Modifier.padding(vertical = 8.dp))
+            Text("已整理 ${video.count} 条 · ${videoTime(video.positionMs)}", color = Accent, modifier = Modifier.padding(vertical = 8.dp))
         }
         if (!active && video.sessionId == id && video.message.isNotBlank()) Text(video.message, color = MaterialTheme.colorScheme.error)
         if (!active && s.error != null) Text(UiMessage.stored(s.error, "请重新打开后继续识别"), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-        if (active && !videoActive) Text(capture.hint, color = Green, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
+        if (active && !videoActive) Text(capture.hint, color = Accent, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
         if (query.isNotBlank()) Text("${messages.size} 条结果", color = Ink, fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
     }
     Spacer(Modifier.height(6.dp))
@@ -127,7 +128,7 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
         verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize()) {
         if (messages.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(if (onlyReview && query.isBlank()) Icons.Outlined.TaskAlt else Icons.Outlined.Forum, null, Modifier.size(32.dp), tint = Green)
+                Icon(if (onlyReview && query.isBlank()) Icons.Outlined.TaskAlt else Icons.Outlined.Forum, null, Modifier.size(32.dp), tint = Accent)
                 Spacer(Modifier.height(12.dp))
                 Text(when { query.isNotBlank() -> "换个关键词搜索"; onlyReview -> "待校对 0 条"; videoActive -> "正在整理…"; else -> "开始采集，整理聊天记录" }, fontFamily = FontFamily.Serif, fontSize = 18.sp)
             }
@@ -135,16 +136,21 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
         items(messages, key = { it.id }, contentType = { it.kind }) { message ->
             val edit = { if (!active) { editError = ""; editing = message } }
             when (message.kind) {
-                Kind.TIME -> Text(ChatPresentation.text(message), color = Ink, fontSize = 14.sp,
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = !active, onClick = edit).padding(vertical = 8.dp), textAlign = TextAlign.Center)
+                Kind.TIME -> Row(Modifier.fillMaxWidth().clickable(enabled = !active, onClick = edit).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    HorizontalDivider(Modifier.weight(1f), color = Line)
+                    Text(ChatPresentation.text(message), color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    HorizontalDivider(Modifier.weight(1f), color = Line)
+                }
                 Kind.GAP -> Surface(color = Peach, shape = RoundedCornerShape(12.dp), modifier = Modifier.clickable(enabled = !active, onClick = edit)) {
                     Text(ChatPresentation.text(message), Modifier.padding(14.dp), fontSize = 14.sp, color = Amber)
                 }
                 else -> Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.side == Side.RIGHT) Alignment.End else Alignment.Start) {
-                    Text(ChatExport.speaker(message, s), color = Ink, fontSize = 14.sp)
+                    Text(ChatExport.speaker(message, s), color = if (message.side == Side.RIGHT) Accent else Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(5.dp))
                     if (message.kind == Kind.MEDIA) message.media?.let { MediaMessage(store, id, it.file, !active, edit) }
-                    if (message.kind != Kind.MEDIA || message.media == null || (message.editedText != null && message.editedText != message.text)) Surface(color = if (message.side == Side.RIGHT) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    if (message.kind != Kind.MEDIA || message.media == null || (message.editedText != null && message.editedText != message.text)) Surface(color = if (message.side == Side.RIGHT) MaterialTheme.colorScheme.primaryContainer else Sheet,
+                        border = if (message.side == Side.RIGHT) null else BorderStroke(1.dp, Line),
                         contentColor = if (message.side == Side.RIGHT) MaterialTheme.colorScheme.onPrimaryContainer else Ink,
                         shape = RoundedCornerShape(if (message.side == Side.RIGHT) 18.dp else 5.dp, if (message.side == Side.RIGHT) 5.dp else 18.dp, 18.dp, 18.dp),
                         modifier = Modifier.widthIn(max = 340.dp).clickable(enabled = !active, onClick = edit)) {
@@ -158,8 +164,8 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
     }
     if (exportOpen) ArchiveSheet("导出", dismiss = { exportOpen = false }) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("zip" to "ZIP · 含原图", "html" to "HTML · 阅读版", "json" to "JSON · 结构化", "txt" to "TXT · 纯文字").forEach { (format, label) ->
-                ActionRow(label, { exportOpen = false; export(format) }, recommended = format == "zip")
+            listOf("html" to "HTML · 图文阅读", "txt" to "TXT · 纯文字", "json" to "JSON · 含识别原文", "zip" to "ZIP · 含原始画面").forEach { (format, label) ->
+                ActionRow(label, { exportOpen = false; export(format) }, recommended = format == "html")
             }
         }
     }
@@ -198,9 +204,9 @@ internal fun ReaderScreen(id: String, store: SessionStore, capture: CaptureStatu
 private fun ReaderTab(label: String, selected: Boolean, choose: () -> Unit, modifier: Modifier) {
     Column(modifier.selectable(selected, role = Role.Tab, onClick = choose), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Green else Ink,
+            Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Accent else Ink,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, textAlign = TextAlign.Center)
         }
-        Box(Modifier.width(28.dp).height(2.dp).background(if (selected) Green else Color.Transparent, RoundedCornerShape(1.dp)))
+        Box(Modifier.width(28.dp).height(3.dp).background(if (selected) Accent else Color.Transparent, RoundedCornerShape(1.dp)))
     }
 }

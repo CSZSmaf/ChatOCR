@@ -3,6 +3,7 @@
 package dev.scrolltext.app.ui
 
 import dev.chatocr.app.UiMessage
+import dev.scrolltext.app.defaultRecordingTitle
 
 import android.Manifest
 import android.content.Intent
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -85,7 +87,7 @@ import java.util.Locale
     }
     model.error?.let { message -> AlertDialog(onDismissRequest = { model.error = null }, title = { Text("操作提示") },
         text = { Text(message) }, confirmButton = { TextButton(onClick = { model.error = null }) { Text("知道了") } }) }
-    BackHandler(model.screen != "home") { model.screen = "home"; model.refresh() }
+    BackHandler(model.screen != "home") { model.home() }
 }
 
 @Composable private fun TopBar(title: String, onBack: () -> Unit, action: @Composable RowScope.() -> Unit = {}) {
@@ -99,7 +101,7 @@ import java.util.Locale
 @Composable private fun ImportScreen(model: AppViewModel, start: (JobConfig) -> Unit) {
     val video = model.video ?: return
     var crop by rememberSaveable(video.uri.toString(), stateSaver = CropSaver) { mutableStateOf(Crop()) }
-    var title by rememberSaveable(video.uri.toString()) { mutableStateOf(video.title) }
+    var title by rememberSaveable(video.uri.toString()) { mutableStateOf("") }
     var formulas by rememberSaveable { mutableStateOf(false) }
     var expandedCrop by remember { mutableStateOf(false) }
     var trim by remember { mutableStateOf(false) }
@@ -107,13 +109,13 @@ import java.util.Locale
     var range by rememberSaveable(video.uri.toString(), stateSaver = androidx.compose.runtime.saveable.listSaver<ClosedFloatingPointRange<Float>,Float>(
         save = { listOf(it.start, it.endInclusive) }, restore = { it[0]..it[1] })) { mutableStateOf(0f..video.duration.toFloat()) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar("导入录屏", { model.screen = "home" })
+        TopBar("导入录屏", model::home)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("框选正文", style = MaterialTheme.typography.titleLarge)
                 }
-                IconButton(onClick = { expandedCrop = true }) { Icon(Icons.Rounded.OpenInFull, "放大选区", tint = Green) }
+                IconButton(onClick = { expandedCrop = true }) { Icon(Icons.Rounded.OpenInFull, "放大选区", tint = Accent) }
             }
             Surface(shape = RoundedCornerShape(20.dp), color = Colors.surfaceContainerLow) {
                 Column(Modifier.padding(10.dp)) {
@@ -126,12 +128,12 @@ import java.util.Locale
                 }
             }
             Column {
-                Row(Modifier.fillMaxWidth()) { Text("预览", Modifier.weight(1f), fontSize = 14.sp, color = Ink); Text(ArticleExport.timeLabel(previewTime.toLong()) + " / " + ArticleExport.timeLabel(video.duration), color = Green, fontSize = 14.sp) }
+                Row(Modifier.fillMaxWidth()) { Text("预览", Modifier.weight(1f), fontSize = 14.sp, color = Ink); Text(ArticleExport.timeLabel(previewTime.toLong()) + " / " + ArticleExport.timeLabel(video.duration), color = Accent, fontSize = 14.sp) }
                 Slider(value = previewTime, onValueChange = { previewTime = it }, valueRange = 0f..video.duration.toFloat(), onValueChangeFinished = { model.seekPreview(previewTime.toLong()) })
             }
             Text("识别内容", style = MaterialTheme.typography.titleMedium)
             ChoiceGroup(listOf("text" to "文字", "formulas" to "文字与公式"), if (formulas) "formulas" else "text", { formulas = it == "formulas" })
-            TextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("文章标题") }, singleLine = true, colors = archiveFieldColors(), shape = RoundedCornerShape(14.dp))
+            TextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("标题（选填）") }, singleLine = true, colors = archiveFieldColors(), shape = RoundedCornerShape(14.dp))
             TextButton(onClick = { trim = !trim }, contentPadding = PaddingValues(0.dp)) {
                 Icon(Icons.Rounded.ContentCut, null, Modifier.size(16.dp)); Spacer(Modifier.width(8.dp)); Text(if (trim) "收起片段选择" else "选择片段")
             }
@@ -143,9 +145,9 @@ import java.util.Locale
         }
         Surface(color = Paper) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp)) {
-                Button(onClick = { start(JobConfig(video.uri.toString(), title, crop, range.start.toLong(), range.endInclusive.toLong(), formulas)) },
+                Button(onClick = { start(JobConfig(video.uri.toString(), title.ifBlank { defaultRecordingTitle("文章") }, crop, range.start.toLong(), range.endInclusive.toLong(), formulas)) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp), enabled = !model.busy) {
-                    Icon(Icons.Rounded.TextSnippet, null, Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)); Text("提取文章", fontSize = 16.sp)
+                    Icon(Icons.AutoMirrored.Rounded.TextSnippet, null, Modifier.size(18.dp)); Spacer(Modifier.width(10.dp)); Text("提取文章", fontSize = 16.sp)
                     Spacer(Modifier.weight(1f)); Text(ArticleExport.timeLabel((range.endInclusive - range.start).toLong()), color = MaterialTheme.colorScheme.onPrimary, fontSize = 14.sp)
                 }
             }
@@ -184,7 +186,7 @@ import java.util.Locale
             Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("${(state.progress * 100).toInt()}%", fontSize = 36.sp, fontWeight = FontWeight.Light); Text("处理进度", color = Ink, fontSize = 14.sp) }
         }
         Spacer(Modifier.height(32.dp)); Text("提取文章", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(14.dp)); Text(state.message.ifBlank { "正在准备识别…" }, color = Green, fontSize = 14.sp)
+        Spacer(Modifier.height(14.dp)); Text(state.message.ifBlank { "正在准备识别…" }, color = Accent, fontSize = 14.sp)
         Spacer(Modifier.height(26.dp))
         Surface(shape = RoundedCornerShape(18.dp)) { Row(Modifier.fillMaxWidth().padding(22.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             Stat("${state.frames}", "识别画面"); Stat("${state.lines}", "文章行数"); Stat(ArticleExport.timeLabel(elapsed), "已用时间")
@@ -203,11 +205,11 @@ import java.util.Locale
     var tab by rememberSaveable(article.id) { mutableIntStateOf(0) }
     var onlyReview by rememberSaveable(article.id) { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ArticleLine?>(null) }
-    var export by remember { mutableStateOf(false) }
+    var export by rememberSaveable(article.id) { mutableStateOf(false) }
     val review = article.lines.count { it.needsReview }
-    TopBar(article.title, { model.screen = "home"; model.refresh() }) {
+    TopBar(article.title, model::home) {
         IconButton(onClick = { appearance = true }) { Icon(Icons.Rounded.TextFields, "阅读设置") }
-        IconButton(onClick = { export = true }) { Icon(Icons.Rounded.IosShare, "导出文章") }
+        IconButton(onClick = { export = true }) { Icon(Icons.Rounded.MoreVert, "文章选项") }
     }
     if (article.status != "complete" && article.status != "imported") {
         Surface(color = Colors.surfaceContainerLow) { Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -219,21 +221,14 @@ import java.util.Locale
         color = Orange, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
     PrimaryTabRow(selectedTabIndex = tab) {
         Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("阅读") })
-        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text(if (review > 0) "待校对 $review" else "校对") })
+        Tab(selected = tab == 1, onClick = { if (tab == 0) onlyReview = review > 0; tab = 1 }, text = { Text(if (review > 0) "待校对 $review" else "校对") })
     }
     if (tab == 0) Column(Modifier.fillMaxSize()) {
-        if (review > 0) Surface(onClick = { tab = 1; onlyReview = true }, color = Colors.surfaceContainerLow) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.FactCheck, null, Modifier.size(18.dp), tint = Orange); Spacer(Modifier.width(8.dp))
-                Text("$review 处待校对", fontSize = 14.sp, color = Orange, modifier = Modifier.weight(1f))
-                Text("去校对", fontSize = 14.sp, color = Orange); Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = Orange)
-            }
-        }
         ReaderWeb(article, model.store, Modifier.weight(1f).fillMaxWidth(), fontSize, dark)
     }
     else Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(onlyReview, { onlyReview = it }); Text("待校对", fontSize = 14.sp); Spacer(Modifier.weight(1f)); Spacer(Modifier.width(0.dp))
+            Checkbox(onlyReview, { onlyReview = it }); Text("只看待校对", fontSize = 14.sp)
         }
         LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val rows = if (onlyReview) article.lines.filter { it.needsReview } else article.lines
@@ -242,7 +237,7 @@ import java.util.Locale
                 Surface(onClick = { editing = line }, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, if (line.needsReview) Colors.tertiaryContainer else Colors.outlineVariant)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth()) {
-                            Text(when (line.kind) { BlockKind.FORMULA -> "公式"; BlockKind.GAP -> "待补充"; else -> if (line.edited) "已编辑" else "正文" }, fontSize = 14.sp, color = if (line.needsReview) Orange else Green)
+                            Text(when (line.kind) { BlockKind.FORMULA -> "公式"; BlockKind.GAP -> "待补充"; else -> if (line.edited) "已编辑" else "正文" }, fontSize = 14.sp, color = if (line.needsReview) Orange else Accent)
                             Spacer(Modifier.weight(1f)); Text(ArticleExport.timeLabel(line.timeMs), fontSize = 14.sp, color = Ink)
                         }
                         Text(ArticleExport.displayText(line), fontSize = 15.sp, lineHeight = 24.sp)
@@ -276,11 +271,14 @@ import java.util.Locale
         if (name.isNotEmpty()) "https://scrolltext.local/source/$name" else null
     } }
     val pageColor = Paper.toArgb()
-    key(article.id) { AndroidView(modifier = modifier.clipToBounds(), factory = { context ->
+    val math = remember(article) { article.lines.any(ArticleExport::hasMath) }
+    key(article.id, math) { AndroidView(modifier = modifier.clipToBounds(), factory = { context ->
         WebView(context).apply {
             setBackgroundColor(pageColor)
-            settings.javaScriptEnabled = true
+            // Only the bundled KaTeX renderer uses scripting. Plain text stays script-free.
+            settings.javaScriptEnabled = math
             settings.blockNetworkLoads = true
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.allowContentAccess = false
             settings.allowFileAccess = false
             webViewClient = object : WebViewClient() {
@@ -341,9 +339,10 @@ import java.util.Locale
                     }, enabled = !recognizing && recognition == null) { Text(if (recognizing) "正在识别公式…" else "将选区转为 LaTeX") }
                     Row(verticalAlignment = Alignment.CenterVertically) { Switch(formula, { formula = it }); Spacer(Modifier.width(8.dp)); Text("独立公式（LaTeX）", fontSize = 14.sp) }
                     OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 5, label = { Text(if (formula) "公式（LaTeX）" else "识别文字") }, shape = RoundedCornerShape(14.dp))
-                    if (line.readings.size > 1) {
-                        Text("其他画面的识别结果", fontSize = 14.sp, color = Ink)
-                        line.readings.filterNot { it.text.contains("待识别公式") }.take(4).forEach { r -> TextButton(onClick = { text = r.text }) { Text(r.text, maxLines = 3) } }
+                    val alternatives = line.readings.filterNot { it.text == line.text || it.text.contains("待识别公式") }
+                    if (alternatives.isNotEmpty() && line.readings.size > 1) {
+                        Text("其他识别结果", fontSize = 14.sp, color = Ink)
+                        alternatives.take(4).forEach { r -> TextButton(onClick = { text = r.text }) { Text(r.text, maxLines = 3) } }
                     }
                 }
                 Button(onClick = { model.editLine(line.id, text, if (formula) BlockKind.FORMULA else BlockKind.TEXT, true); onDismiss() },
@@ -371,12 +370,12 @@ import java.util.Locale
     var busy by remember { mutableStateOf(false) }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val source = pending?.let(::File)
-        if (uri != null && source != null) scope.launch {
+        val format = pending
+        if (uri != null && format != null) scope.launch {
             busy = true
             try {
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { out -> source.inputStream().use { it.copyTo(out) } }
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { out -> model.store.exportTo(article, format, out) }
                         ?: error("无法写入所选位置")
                 }
                 onDismiss()
@@ -384,25 +383,25 @@ import java.util.Locale
             finally { busy = false; pending = null }
         } else pending = null
     }
+    var deleting by remember { mutableStateOf(false) }
     fun export(format: String) {
         if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                pending = withContext(Dispatchers.IO) { model.store.export(article, format).absolutePath }
-                save.launch(model.store.exportName(article, format))
-            } catch (e: Exception) { model.error = UiMessage.failure(e, "请重试") }
-            finally { busy = false }
-        }
+        pending = format
+        try { save.launch(model.store.exportName(article, format)) }
+        catch (e: Exception) { pending = null; model.error = UiMessage.failure(e, "请重试") }
     }
-    ArchiveSheet("导出文章", { if (!busy) onDismiss() }, closeEnabled = !busy) {
-        if (article.lines.any { it.needsReview }) Text("含待校对内容", color = Orange)
+    if (deleting) AlertDialog(onDismissRequest = { deleting = false },
+        title = { Text("删除这篇文章？") }, text = { Text("同时删除文章原图和分享缓存。") },
+        confirmButton = { TextButton({ deleting = false; onDismiss(); model.deleteArticle(article.id) }) {
+            Text("删除", color = MaterialTheme.colorScheme.error)
+        } }, dismissButton = { TextButton({ deleting = false }) { Text("取消") } })
+    ArchiveSheet("文章选项", { if (!busy) onDismiss() }, closeEnabled = !busy) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Column {
-            ActionRow("ZIP 阅读包", { export("zip") }, recommended = true)
-            ActionRow("Markdown", { export("md") })
-            ActionRow("纯文本", { export("txt") })
-            ActionRow("分享阅读包", {
+            ActionRow("保存 Markdown", { export("md") }, icon = Icons.Rounded.Description, recommended = true)
+            ActionRow("保存纯文本", { export("txt") }, icon = Icons.AutoMirrored.Rounded.TextSnippet)
+            ActionRow("保存 ZIP · 含原图", { export("zip") }, icon = Icons.Rounded.FolderZip)
+            ActionRow("分享阅读包 · 含原图", {
                 if (!busy) {
                     busy = true
                     scope.launch {
@@ -417,7 +416,14 @@ import java.util.Locale
                         finally { busy = false }
                     }
                 }
-            })
+            }, icon = Icons.Rounded.Share)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            TextButton({ deleting = true }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("删除文章")
+            }
         }
     }
 }
